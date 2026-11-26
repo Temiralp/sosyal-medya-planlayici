@@ -1475,41 +1475,39 @@ async function handleFormSubmit(event) {
   }
 
   try {
-    for (let index = 0; index < scheduleEntries.length; index++) {
-      const entry = scheduleEntries[index];
-      const formData = buildPostFormData(
-        {
-          contentType,
-          title,
-          content,
-          notes,
-          storyLink,
-          storyLinkTitle,
-          scheduledDate: entry.date,
-          scheduledTime: entry.time,
-          fileInput,
-        },
-        {
-          plannerMode: planBatchId ? basePlannerMode : "single",
-          planBatchId: planBatchId || "",
-          planSequence: planBatchId ? index + 1 : "",
-          planTotal: planBatchId ? planTotal : "",
-          planGeneratedAt: planBatchId ? planGeneratedAt : "",
-        }
-      );
-
-      const result = await submitPostRequest(formData, {
-        progressElements,
-        hasFiles,
-        current: index + 1,
-        total: scheduleEntries.length,
-      });
-
-      if (result?.post) {
-        if (result.lastUpdate) {
-          lastKnownUpdate = result.lastUpdate;
-        }
+    // Çoklu gün / planlı paylaşımlarda dosyalar 1 kere yüklenir ve tüm planlanan gönderilere tek seferde atanır
+    const formData = buildPostFormData(
+      {
+        contentType,
+        title,
+        content,
+        notes,
+        storyLink,
+        storyLinkTitle,
+        scheduledDate: scheduleEntries[0].date,
+        scheduledTime: scheduleEntries[0].time,
+        fileInput,
+      },
+      {
+        plannerMode: planBatchId ? basePlannerMode : "single",
+        planBatchId: planBatchId || "",
+        planSequence: planBatchId ? 1 : "",
+        planTotal: planBatchId ? planTotal : "",
+        planGeneratedAt: planBatchId ? planGeneratedAt : "",
+        scheduleEntries: scheduleEntries,
       }
+    );
+
+    const result = await submitPostRequest(formData, {
+      progressElements,
+      hasFiles,
+      current: 1,
+      total: 1,
+      totalPlans: scheduleEntries.length,
+    });
+
+    if (result?.lastUpdate) {
+      lastKnownUpdate = result.lastUpdate;
     }
 
     const successMessage =
@@ -1549,6 +1547,7 @@ function buildPostFormData(
     scheduledDate,
     scheduledTime,
     fileInput,
+    existingFiles,
   },
   plannerInfo = {}
 ) {
@@ -1568,19 +1567,25 @@ function buildPostFormData(
   formData.append("planTotal", plannerInfo.planTotal || "");
   formData.append("planGeneratedAt", plannerInfo.planGeneratedAt || "");
 
-  if (fileInput.files && fileInput.files.length > 0) {
+  if (plannerInfo.scheduleEntries && plannerInfo.scheduleEntries.length > 0) {
+    formData.append("scheduleEntries", JSON.stringify(plannerInfo.scheduleEntries));
+  }
+
+  if (existingFiles && existingFiles.length > 0) {
+    formData.append("existingFiles", JSON.stringify(existingFiles));
+  } else if (fileInput && fileInput.files && fileInput.files.length > 0) {
     for (let i = 0; i < fileInput.files.length; i++) {
       formData.append("files", fileInput.files[i]);
     }
-    console.log(`${fileInput.files.length} dosya eklendi`);
+    console.log(`${fileInput.files.length} dosya eklendi (tek seferlik yükleme)`);
   }
 
   return formData;
 }
 
 function submitPostRequest(formData, options = {}) {
-  const { progressElements, hasFiles, current = 1, total = 1 } = options;
-  const planLabel = total > 1 ? `Plan ${current}/${total}` : "Plan";
+  const { progressElements, hasFiles, current = 1, total = 1, totalPlans = 1 } = options;
+  const planLabel = totalPlans > 1 ? `${totalPlans} Plan` : (total > 1 ? `Plan ${current}/${total}` : "Plan");
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -1610,7 +1615,9 @@ function submitPostRequest(formData, options = {}) {
             progressElements.speed.textContent = `Yükleme hızı: ${mbPerSecond} MB/s`;
           }
         } else {
-          progressElements.text.textContent = `${planLabel} • Dosyalar işlendi`;
+          progressElements.text.textContent = totalPlans > 1
+            ? `${planLabel} • Dosyalar işlendi, planlamalar kaydediliyor...`
+            : `${planLabel} • Dosyalar işlendi`;
           if (progressElements.speed) {
             progressElements.speed.textContent = "";
           }

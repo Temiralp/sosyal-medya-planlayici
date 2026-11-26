@@ -221,6 +221,19 @@ const readPosts = () => {
 };
 
 // Veri yazma fonksiyonu
+// Bir dosyanın başka paylaşımlar tarafından kullanılıp kullanılmadığını kontrol et
+const isFileUsedByOtherPosts = (posts, fileName, excludePostId = null) => {
+  if (!fileName) return false;
+  return posts.some((p) => {
+    if (excludePostId && p.id == excludePostId) return false;
+    if (p.files && Array.isArray(p.files)) {
+      if (p.files.some((f) => f && f.fileName === fileName)) return true;
+    }
+    if (p.fileName === fileName) return true;
+    return false;
+  });
+};
+
 const writePosts = (posts) => {
   try {
     // Veri dizininin var olduğundan emin ol
@@ -1041,6 +1054,8 @@ app.post(
         planSequence,
         planTotal,
         planGeneratedAt,
+        scheduleEntries: rawScheduleEntries,
+        existingFiles: rawExistingFiles,
       } = req.body;
 
       // Veriyi temizle (boşluk karakterlerini kaldır)
@@ -1065,7 +1080,25 @@ app.post(
         });
       }
 
-      if (!scheduledDate || !scheduledTime) {
+      // scheduleEntries kontrolü (Toplu veya tekil planlama)
+      let parsedScheduleEntries = [];
+      if (rawScheduleEntries) {
+        try {
+          parsedScheduleEntries = typeof rawScheduleEntries === "string"
+            ? JSON.parse(rawScheduleEntries)
+            : rawScheduleEntries;
+        } catch (e) {
+          console.error("scheduleEntries parse hatası:", e);
+        }
+      }
+
+      if (!Array.isArray(parsedScheduleEntries) || parsedScheduleEntries.length === 0) {
+        if (scheduledDate && scheduledTime) {
+          parsedScheduleEntries = [{ date: scheduledDate, time: scheduledTime }];
+        }
+      }
+
+      if (parsedScheduleEntries.length === 0) {
         console.error("Eksik tarih/saat bilgisi");
         return res.status(400).json({
           success: false,
@@ -1074,16 +1107,26 @@ app.post(
       }
 
       // Tarih ve saat en az 10 dakika sonrası olmalı kontrolü (İstanbul UTC+3, 1 dk pay bıraktık)
-      const scheduledDateTime = moment(`${scheduledDate} ${scheduledTime}`, "YYYY-MM-DD HH:mm").utcOffset(180, true);
       const nowIstanbul = moment().utcOffset(180);
-      const diffMinutes = scheduledDateTime.diff(nowIstanbul, "minutes");
+      for (const entry of parsedScheduleEntries) {
+        if (!entry.date || !entry.time) {
+          return res.status(400).json({
+            success: false,
+            message: "Planlanan tarih ve saat alanları zorunludur",
+          });
+        }
+        const scheduledDateTime = moment(`${entry.date} ${entry.time}`, "YYYY-MM-DD HH:mm").utcOffset(180, true);
+        const diffMinutes = scheduledDateTime.diff(nowIstanbul, "minutes");
 
-      if (diffMinutes < 9) {
-        console.error("Planlama tarihi en az 10 dakika sonrası olmalıdır");
-        return res.status(400).json({
-          success: false,
-          message: "Planlama tarihi en az 10 dakika sonrası olmalıdır!",
-        });
+        if (diffMinutes < 9) {
+          console.error(`Planlama tarihi en az 10 dakika sonrası olmalıdır: ${entry.date} ${entry.time}`);
+          return res.status(400).json({
+            success: false,
+            message: parsedScheduleEntries.length > 1
+              ? `Planlanan tarihlerden biri (${entry.date} ${entry.time}) en az 10 dakika sonrası olmalıdır!`
+              : "Planlama tarihi en az 10 dakika sonrası olmalıdır!",
+          });
+        }
       }
 
       // İçerik türüne göre validasyon
@@ -1105,8 +1148,6 @@ app.post(
         });
       }
 
-      // Story için link ve başlık kontrolü kaldırıldı - artık opsiyonel
-
       // selectedAccounts parse etmeyi dene
       let parsedAccounts = [];
       try {
@@ -1121,7 +1162,7 @@ app.post(
         });
       }
 
-      // Dosya bilgilerini birden fazla dosya için hazırla
+      // Dosya bilgilerini hazırla (Multer ile tek seferde yüklenir)
       const uploadedFiles = req.files && req.files.files ? req.files.files : [];
 
       // Yüklenen görsellerden yapay zeka (Canva AI vb.) ve EXIF meta verilerini temizle
@@ -1134,62 +1175,81 @@ app.post(
         } catch (_) {}
       }
 
-      const files = uploadedFiles.map((file) => ({
+      let files = uploadedFiles.map((file) => ({
         fileName: file.filename,
         originalName: file.originalname,
         size: file.size,
         mimetype: file.mimetype,
       }));
 
-      console.log("Yüklenen dosya sayısı:", uploadedFiles.length);
+      // Eğer yeni dosya yüklenmediyse ama existingFiles gönderildiyse (önceden yüklenmiş ortak dosya)
+      if (files.length === 0 && rawExistingFiles) {
+        try {
+          const parsedExisting = typeof rawExistingFiles === "string"
+            ? JSON.parse(rawExistingFiles)
+            : rawExistingFiles;
+          if (Array.isArray(parsedExisting)) {
+            files = parsedExisting;
+          }
+        } catch (e) {
+          console.error("existingFiles parse hatası:", e);
+        }
+      }
+
+      console.log("Kullanılan dosya sayısı (ortak):", files.length);
       console.log("Dosya bilgileri:", files);
 
       // Mevcut postları oku ve en büyük ID'yi bul
       const posts = readPosts();
       console.log("Mevcut post sayısı:", posts.length);
 
-      // Yeni post ID'si her zaman en büyük olacak şekilde hesapla
-      const maxId = posts.length > 0 ? Math.max(...posts.map((p) => p.id)) : 0;
-      const newId = Math.max(Date.now(), maxId + 1);
+      let maxId = posts.length > 0 ? Math.max(...posts.map((p) => p.id)) : 0;
+      const baseTime = Date.now();
 
-      const newPost = {
-        id: newId,
-        contentType: contentType || "post",
-        title: cleanTitle,
-        content: cleanContent,
-        notes: cleanNotes,
-        storyLink: cleanStoryLink,
-        storyLinkTitle: cleanStoryLinkTitle,
-        scheduledDate,
-        scheduledTime,
-        selectedAccounts: parsedAccounts,
-        completedAccounts: [], // Yeni alan
-        files: files, // Birden fazla dosya desteği
-        // Geriye uyumluluk için eski alanları koru (tek dosya varsa)
-        fileName: files.length > 0 ? files[0].fileName : null,
-        originalName: files.length > 0 ? files[0].originalName : null,
-        status: "planlandı",
-        createdAt: new Date().toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" }),
-        plannerMode: hasPlanBatch ? cleanPlannerMode : "single",
-        planBatchId: hasPlanBatch ? cleanPlanBatchId : null,
-        planSequence: hasPlanBatch ? planSequenceNumber : null,
-        planTotal: hasPlanBatch ? planTotalNumber : null,
-        planGeneratedAt: hasPlanBatch
-          ? cleanPlanGeneratedAt || new Date().toISOString()
-          : null,
-      };
+      const isBatch = parsedScheduleEntries.length > 1 || hasPlanBatch;
+      const batchId = cleanPlanBatchId || (parsedScheduleEntries.length > 1 ? `plan-${baseTime}-${Math.random().toString(36).slice(2, 8)}` : null);
+      const totalCount = parsedScheduleEntries.length > 1 ? parsedScheduleEntries.length : (planTotalNumber || null);
+      const generatedAt = cleanPlanGeneratedAt || (batchId ? new Date().toISOString() : null);
 
-      console.log("Yeni post objesi oluşturuldu:", newPost);
+      const createdPosts = [];
 
-      // Yeni post'un oluşturma zamanını doğru şekilde ayarla
-      const now = new Date();
-      newPost.createdAt = now.toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" });
+      for (let i = 0; i < parsedScheduleEntries.length; i++) {
+        const entry = parsedScheduleEntries[i];
+        maxId = Math.max(baseTime + i, maxId + 1);
+        const newId = maxId;
+        const seq = isBatch ? (parsedScheduleEntries.length > 1 ? i + 1 : planSequenceNumber) : null;
 
-      // Eğer sürükle bırak yapılmışsa manuel sıralama kullanılacak,
-      // yoksa createdAt zamanı ile otomatik sıralanacak
+        const newPost = {
+          id: newId,
+          contentType: contentType || "post",
+          title: cleanTitle,
+          content: cleanContent,
+          notes: cleanNotes,
+          storyLink: cleanStoryLink,
+          storyLinkTitle: cleanStoryLinkTitle,
+          scheduledDate: entry.date,
+          scheduledTime: entry.time,
+          selectedAccounts: parsedAccounts,
+          completedAccounts: [],
+          files: files, // TEK DOSYA DİZİSİ BÜTÜN PLANLANAN POSTLAR TARAFINDAN KULLANILIR
+          fileName: files.length > 0 ? files[0].fileName : null,
+          originalName: files.length > 0 ? files[0].originalName : null,
+          status: "planlandı",
+          createdAt: new Date(baseTime + i * 10).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" }),
+          plannerMode: isBatch ? cleanPlannerMode : "single",
+          planBatchId: batchId,
+          planSequence: seq,
+          planTotal: totalCount,
+          planGeneratedAt: generatedAt,
+        };
 
-      // Yeni postu listenin başına ekle
-      posts.unshift(newPost);
+        createdPosts.push(newPost);
+      }
+
+      console.log(`${createdPosts.length} adet post objesi oluşturuldu (Tek dosya paylaşıldı)`);
+
+      // Yeni postları listenin başına ekle
+      posts.unshift(...createdPosts);
 
       const writeResult = writePosts(posts);
       console.log("Veri yazma sonucu:", writeResult);
@@ -1197,8 +1257,14 @@ app.post(
       if (writeResult) {
         // Gerçek zamanlı güncelleme bildirimi gönder
         notifyPostUpdate();
-        console.log("Post başarıyla kaydedildi");
-        res.json({ success: true, post: newPost, lastUpdate: lastDataUpdate });
+        console.log(`${createdPosts.length} post başarıyla kaydedildi`);
+        res.json({
+          success: true,
+          post: createdPosts[0],
+          posts: createdPosts,
+          count: createdPosts.length,
+          lastUpdate: lastDataUpdate,
+        });
       } else {
         console.error("Veri yazma hatası");
         res.status(500).json({ success: false, message: "Veri kaydedilemedi" });
@@ -1375,9 +1441,13 @@ app.put(
           if (shouldKeep) {
             updatedFiles.push(file);
           } else {
-            if (file.fileName && fs.existsSync(`uploads/${file.fileName}`)) {
-              try { fs.unlinkSync(`uploads/${file.fileName}`); } catch (_) {}
-              console.log(`Mevcut dosya düzenleme sırasında silindi: ${file.fileName}`);
+            if (file.fileName && !isFileUsedByOtherPosts(posts, file.fileName, existingPost.id)) {
+              if (fs.existsSync(`uploads/${file.fileName}`)) {
+                try { fs.unlinkSync(`uploads/${file.fileName}`); } catch (_) {}
+                console.log(`Mevcut dosya düzenleme sırasında silindi: ${file.fileName}`);
+              }
+            } else if (file.fileName) {
+              console.log(`Dosya başka paylaşımlar tarafından da kullanıldığı için diskten silinmedi: ${file.fileName}`);
             }
           }
         });
@@ -1391,9 +1461,13 @@ app.put(
             size: 0,
           });
         } else {
-          if (fs.existsSync(`uploads/${existingPost.fileName}`)) {
-            try { fs.unlinkSync(`uploads/${existingPost.fileName}`); } catch (_) {}
-            console.log(`Mevcut dosya düzenleme sırasında silindi: ${existingPost.fileName}`);
+          if (!isFileUsedByOtherPosts(posts, existingPost.fileName, existingPost.id)) {
+            if (fs.existsSync(`uploads/${existingPost.fileName}`)) {
+              try { fs.unlinkSync(`uploads/${existingPost.fileName}`); } catch (_) {}
+              console.log(`Mevcut dosya düzenleme sırasında silindi: ${existingPost.fileName}`);
+            }
+          } else {
+            console.log(`Dosya başka paylaşımlar tarafından da kullanıldığı için diskten silinmedi: ${existingPost.fileName}`);
           }
         }
       }
@@ -1595,18 +1669,22 @@ app.delete("/api/posts/:id", (req, res) => {
     // Dosyaları sil
     const post = posts[postIndex];
 
-    // Yeni format: birden fazla dosya
+    // Yeni format: birden fazla dosya (başka post kullanmıyorsa sil)
     if (post.files && Array.isArray(post.files)) {
       post.files.forEach((file) => {
-        if (file.fileName && fs.existsSync(`uploads/${file.fileName}`)) {
-          fs.unlinkSync(`uploads/${file.fileName}`);
+        if (file.fileName && !isFileUsedByOtherPosts(posts, file.fileName, post.id)) {
+          if (fs.existsSync(`uploads/${file.fileName}`)) {
+            try { fs.unlinkSync(`uploads/${file.fileName}`); } catch (_) {}
+          }
         }
       });
     }
 
     // Eski format: tek dosya (geriye uyumluluk)
-    if (post.fileName && fs.existsSync(`uploads/${post.fileName}`)) {
-      fs.unlinkSync(`uploads/${post.fileName}`);
+    if (post.fileName && !isFileUsedByOtherPosts(posts, post.fileName, post.id)) {
+      if (fs.existsSync(`uploads/${post.fileName}`)) {
+        try { fs.unlinkSync(`uploads/${post.fileName}`); } catch (_) {}
+      }
     }
 
     posts.splice(postIndex, 1);
