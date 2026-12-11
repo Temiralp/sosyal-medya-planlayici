@@ -1,8 +1,8 @@
 // Hesap grupları ve platform bilgileri
 const accountGroups = {
-  ana: ["Özdilek Holding", "Özdilek AVM"],
+  ana: ["Özdilek Holding", "ÖzdilekPark"],
   avm: [
-    "Özdilek AVM",
+    "ÖzdilekPark",
     "Özdilek İzmir",
     "Özdilek Eskişehir",
     "Özdilek Afyonkarahisar (Özdilek Afyon AVM)",
@@ -76,8 +76,8 @@ const accountGroups = {
 // Her hesabın sahip olduğu platformlar
 const accountPlatforms = {
   // Ana Hesaplar
-  "Özdilek Holding": ["Facebook", "Instagram", "Twitter", "LinkedIn"],
-  "Özdilek AVM": ["Facebook", "Instagram", "Twitter"],
+  "Özdilek Holding": ["Facebook", "Instagram", "Twitter", "LinkedIn", "Threads"],
+  ÖzdilekPark: ["Facebook", "Instagram", "Twitter", "Threads", "TikTok"],
 
   // AVM Grubu
   "ÖzdilekPark Bursa Nilüfer": ["Facebook", "Instagram", "Twitter"],
@@ -132,7 +132,7 @@ const accountPlatforms = {
   "Qualitasspa İzmir": ["Facebook", "Instagram", "Twitter"],
   "Qualitasspa Eskişehir": ["Facebook", "Instagram", "Twitter"],
   "AFunfair (Funfair)": ["Facebook", "Instagram"],
-  Özdilekteyim: ["Facebook", "Instagram", "Twitter"],
+  Özdilekteyim: ["Facebook", "Instagram", "Twitter", "TikTok"],
   "Safahat Döner": ["Facebook", "Instagram", "Twitter"],
   "Safahat Bowl": ["Facebook", "Instagram", "Twitter"],
   "Gusto Plus Market": ["Facebook", "Instagram", "Twitter"],
@@ -142,14 +142,17 @@ const accountPlatforms = {
   "SafahatRoll": ["Facebook", "Instagram", "Twitter"],
 
   // Markalar Grubu
-  "Cottons& Clouds": ["Facebook", "Instagram", "Twitter", "LinkedIn"],
+  "Cottons& Clouds": ["Facebook", "Instagram", "Twitter", "LinkedIn", "Pinterest"],
   "Özdilekevtekstili (Özdilek Ev Tekstili)": [
     "Facebook",
     "Instagram",
     "Twitter",
+    "Pinterest",
+    "Threads",
+    "TikTok",
   ],
-  "Özdilek Fırsatları": ["Facebook", "Instagram"],
-  Sadem: ["Facebook", "Instagram", "Twitter"],
+  "Özdilek Fırsatları": ["Facebook", "Instagram", "Threads", "TikTok"],
+  Sadem: ["Facebook", "Instagram", "Twitter", "Pinterest"],
   Finesuits: ["Facebook", "Instagram"],
   Shefame: ["Facebook", "Instagram"],
   Lavandi: ["Facebook", "Instagram"],
@@ -165,7 +168,7 @@ const accountPlatforms = {
   FishGate: ["Facebook", "Instagram", "Twitter"],
   FlowerRange: ["Facebook", "Instagram", "Twitter"],
   CrewUp: ["Facebook", "Instagram", "Twitter", "LinkedIn"],
-  Floretta: ["Facebook", "Instagram", "Twitter"],
+  Floretta: ["Facebook", "Instagram", "Twitter", "Pinterest"],
   "Nev Ev Tekstili": ["Facebook", "Instagram", "Twitter"],
 
   // Test Hesapları
@@ -175,7 +178,7 @@ const accountPlatforms = {
   testhesapyeni: ["Facebook", "Instagram", "Twitter"],
 };
 
-const platforms = ["Instagram", "Facebook", "Twitter", "LinkedIn"];
+const platforms = ["Instagram", "Facebook", "Twitter", "LinkedIn", "Pinterest", "Threads", "TikTok"];
 
 // Sadece bu hesapların YouTube'u var (şu an için boş, gerektiğinde eklenebilir)
 const accountsWithYoutube = [];
@@ -218,29 +221,8 @@ function setDefaultDate() {
   }
 }
 
-let isKutUser = false;
-
 // Sayfa yüklendiğinde
 document.addEventListener("DOMContentLoaded", async function () {
-  console.log("DOM yüklendi, yetki kontrolü yapılıyor...");
-  
-  try {
-    const meRes = await fetch("/api/me");
-    const meData = await meRes.json();
-    if (meData.success && meData.username === "kut") {
-      isKutUser = true;
-    }
-  } catch (err) {
-    console.error("Kullanıcı yetki kontrolü başarısız:", err);
-  }
-
-  // Eğer 'kut' kullanıcısı değilse WhatsApp panelini gizle
-  if (!isKutUser) {
-    const whatsappPanel = document.querySelector(".whatsapp-panel-card");
-    if (whatsappPanel) {
-      whatsappPanel.style.display = "none";
-    }
-  }
 
   console.log("Başlatılıyor...");
 
@@ -267,6 +249,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
   if (allElementsExist) {
     setDefaultDate(); // Varsayılan tarihi ayarla
+    await loadSharedAccountConfig(); // Yeni arayüzde eklenen hesap/platformlar (Pinterest, Threads, TikTok...)
     initializeAccountSelection();
 
     // Sistemi ilk açışta bugünün paylaşımları gözüksün
@@ -301,6 +284,15 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 });
 
+// Yeni arayüzün "Hesaplar" ekranında yapılan değişiklikleri (yeni platformlar, yeni hesaplar)
+// eski arayüze de yansıtır. Liste sunucuda (data/accounts.json) ya da tarayıcıda saklanır.
+// Hiçbiri yoksa eski sabit liste olduğu gibi kullanılır.
+async function loadSharedAccountConfig() {
+  // Hesap listesi sabit ve herkes için aynı (script.js içindeki liste). Tarayıcıda saklanan eski
+  // düzenlemeler artık kullanılmıyor; paylaşımlar "Hesap-Platform" adıyla eşleştiği için liste değişmemeli.
+  try { localStorage.removeItem("accountsConfig"); } catch (_) {}
+}
+
 let appSocket = null;
 function initRealtimeSync() {
   if (typeof io !== "undefined") {
@@ -313,13 +305,7 @@ function initRealtimeSync() {
         if (data && data.lastUpdate) {
           lastKnownUpdate = data.lastUpdate;
         }
-        loadPosts();
-      });
-
-      appSocket.on("whatsappStatus", (whatsappData) => {
-        if (typeof updateWhatsAppPanelUI === "function" && isKutUser) {
-          updateWhatsAppPanelUI(whatsappData);
-        }
+        loadPosts({ skipIfUnchanged: true });
       });
     } catch (err) {
       console.error("Socket.IO başlatılırken hata:", err);
@@ -407,7 +393,12 @@ function setupEventListeners() {
   // Arama ve filtreleme
   const searchInput = document.getElementById("searchInput");
   if (searchInput) {
-    searchInput.addEventListener("keyup", () => loadPosts());
+    // Her tuşta değil, yazmayı bırakınca ara (sunucuya istek yağmurunu önler)
+    let searchTimer = null;
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadPosts(), 300);
+    });
   }
 
   const todayFilterBtn = document.getElementById("todayFilterBtn");
@@ -905,22 +896,23 @@ function checkScheduledTime(dateStr, timeStr) {
 }
 
 // Eski hesap isimlerini veritabanını değiştirmeden arayüz ve listelemede yeni isimlerle dinamik olarak eşler.
+const ACCOUNT_ALIASES = { "Özdilek AVM": "ÖzdilekPark" };
+function normalizeAccountKey(acc) {
+  let key = String(acc)
+    .replace("Özdilek Manisa Turgutlu", "ÖzdilekPark Manisa Turgutlu")
+    .replace("Özdilek Uşak", "ÖzdilekPark Uşak")
+    .replace("ÖzdilekPark M Geçit (Özdilek Geçit AVM)", "ÖzdilekPark Bursa Geçit");
+  const i = key.lastIndexOf("-");
+  const name = i < 0 ? key : key.slice(0, i);
+  if (ACCOUNT_ALIASES[name]) key = ACCOUNT_ALIASES[name] + (i < 0 ? "" : key.slice(i));
+  return key;
+}
+
 function normalizePostAccounts(post) {
   if (!post) return post;
-  if (post.selectedAccounts && Array.isArray(post.selectedAccounts)) {
-    post.selectedAccounts = post.selectedAccounts.map(acc => 
-      acc.replace("Özdilek Manisa Turgutlu", "ÖzdilekPark Manisa Turgutlu")
-         .replace("Özdilek Uşak", "ÖzdilekPark Uşak")
-         .replace("ÖzdilekPark M Geçit (Özdilek Geçit AVM)", "ÖzdilekPark Bursa Geçit")
-    );
-  }
-  if (post.completedAccounts && Array.isArray(post.completedAccounts)) {
-    post.completedAccounts = post.completedAccounts.map(acc => 
-      acc.replace("Özdilek Manisa Turgutlu", "ÖzdilekPark Manisa Turgutlu")
-         .replace("Özdilek Uşak", "ÖzdilekPark Uşak")
-         .replace("ÖzdilekPark M Geçit (Özdilek Geçit AVM)", "ÖzdilekPark Bursa Geçit")
-    );
-  }
+  const norm = (list) => Array.from(new Set(list.map(normalizeAccountKey)));
+  if (Array.isArray(post.selectedAccounts)) post.selectedAccounts = norm(post.selectedAccounts);
+  if (Array.isArray(post.completedAccounts)) post.completedAccounts = norm(post.completedAccounts);
   return post;
 }
 
@@ -1308,7 +1300,7 @@ function renderFilePreview() {
     for (let i = 0; i < selectedUploadFiles.length; i++) {
       const file = selectedUploadFiles[i];
       const fileSize = (file.size / 1024 / 1024).toFixed(2);
-      const fileType = file.type && file.type.includes("image") ? "🖼️" : "🎬";
+      const fileType = fileTypeIcon(file.type, file.name);
 
       previewHTML += `
         <div class="file-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -2003,14 +1995,36 @@ function renderPostsTable(posts) {
   console.log("Modern post kartları güncellendi");
 }
 
+// Dosya türüne göre simge (zip/rar/7z ve pdf de desteklenir)
+function fileTypeIcon(mime, name) {
+  const m = String(mime || "");
+  const n = String(name || "").toLowerCase();
+  if (m.startsWith("image/") || /\.(jpe?g|png|gif|webp|heic|avif)$/.test(n)) return "🖼️";
+  if (m.startsWith("video/") || /\.(mp4|mov|webm|m4v|avi)$/.test(n)) return "🎬";
+  if (/\.(zip|rar|7z)$/.test(n) || /zip|rar|7z/.test(m)) return "🗜️";
+  if (/\.pdf$/.test(n) || m === "application/pdf") return "📕";
+  return "📄";
+}
+
+// Kartları sürükleyerek sıralama sadece fareli cihazlarda
+const CAN_DRAG_CARDS = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
 // Modern post kartı oluştur (Accordion Version)
 function createModernPostCard(post) {
   const card = document.createElement("div");
   card.className = "post-card";
   card.id = `post-card-${post.id}`;
 
-  // Drag and Drop özellikleri ekle
-  card.draggable = true;
+  // Drag and Drop: sadece masaüstünde (fare) ve metin/buton dışından tutunca.
+  // Böylece metin seçilebilir, mobilde uzun basınca sürükleme yerine seçim olur.
+  card.draggable = false;
+  if (CAN_DRAG_CARDS) {
+    card.addEventListener("mousedown", (e) => {
+      card.draggable = !e.target.closest(
+        ".post-card-accordion-content, .edit-form-container, .post-summary-content, input, textarea, select, a, button, label"
+      );
+    });
+  }
   card.addEventListener("dragstart", handleDragStart);
   card.addEventListener("dragover", handleDragOver);
   card.addEventListener("drop", handleDrop);
@@ -2020,24 +2034,24 @@ function createModernPostCard(post) {
 
   // Mobil scroll koruması
   let scrollTimeout;
-  card.addEventListener("touchstart", (e) => {
+  card.addEventListener("touchstart", () => {
     card.removeAttribute("data-is-scrolling");
-  });
+  }, { passive: true });
 
-  card.addEventListener("touchmove", (e) => {
-    card.setAttribute("data-is-scrolling", "true");
+  card.addEventListener("touchmove", () => {
+    if (!card.hasAttribute("data-is-scrolling")) card.setAttribute("data-is-scrolling", "true");
     clearTimeout(scrollTimeout);
     scrollTimeout = setTimeout(() => {
       card.removeAttribute("data-is-scrolling");
     }, 150);
-  });
+  }, { passive: true });
 
-  card.addEventListener("touchend", (e) => {
+  card.addEventListener("touchend", () => {
     clearTimeout(scrollTimeout);
     scrollTimeout = setTimeout(() => {
       card.removeAttribute("data-is-scrolling");
     }, 100);
-  });
+  }, { passive: true });
 
   const completedCount = post.completedAccounts
     ? post.completedAccounts.length
@@ -2077,6 +2091,8 @@ function createModernPostCard(post) {
         : contentDisplay;
   }
 
+  copyTextCache.set(`${post.id}:content`, contentDisplay || "");
+
   // Dosyalar HTML
   let filesHtml = "";
   let fileCount = 0;
@@ -2089,8 +2105,7 @@ function createModernPostCard(post) {
         <div class="post-files-list">
           ${post.files
         .map((file) => {
-          const fileType =
-            file.mimetype && file.mimetype.includes("image") ? "🖼️" : "🎬";
+          const fileType = fileTypeIcon(file.mimetype, file.originalName || file.fileName);
           const fileSize = file.size
             ? `${(file.size / 1024 / 1024).toFixed(2)} MB`
             : "";
@@ -2222,10 +2237,7 @@ function createModernPostCard(post) {
           <span class="post-content-label">🏷️ Story Başlığı</span>
           <div class="post-content-value">
             ${escapeHtml(post.storyLinkTitle)}
-            <button class="copy-content-btn" onclick="copyToClipboard('${post.storyLinkTitle.replace(
-        /'/g,
-        "\\'"
-      )}', this)">📋</button>
+            <button type="button" class="copy-content-btn" data-copy-post="${post.id}" data-copy-field="storyLinkTitle" title="Kopyala">📋 Kopyala</button>
           </div>
         </div>
       `;
@@ -2240,10 +2252,7 @@ function createModernPostCard(post) {
             <a href="${post.storyLink
         }" target="_blank" style="color: var(--primary-color); text-decoration: none; word-break: break-all;">${post.storyLink
         }</a>
-            <button class="copy-content-btn" onclick="copyToClipboard('${post.storyLink.replace(
-          /'/g,
-          "\\'"
-        )}', this)">📋</button>
+            <button type="button" class="copy-content-btn" data-copy-post="${post.id}" data-copy-field="storyLink" title="Kopyala">📋 Kopyala</button>
           </div>
         </div>
       `;
@@ -2325,7 +2334,6 @@ function createModernPostCard(post) {
           <span class="post-card-id">#${post.id}</span>
         </div>
         <div class="post-card-actions">
-          ${isKutUser ? `<button class="btn btn-success btn-icon whatsapp-btn" onclick="event.stopPropagation(); sendPostToWhatsApp(${post.id})" title="WhatsApp ile Paylaş">🟢</button>` : ''}
           <button class="btn btn-warning btn-icon" onclick="event.stopPropagation(); startEditMode(${post.id
     })" title="Düzenle">✏️</button>
           <button class="btn btn-danger btn-icon" onclick="event.stopPropagation(); deletePost(${post.id
@@ -2403,9 +2411,7 @@ function createModernPostCard(post) {
       }</span>
             <div class="post-content-value">
               ${escapeHtml(contentDisplay)}
-              <button class="copy-content-btn" onclick="copyToClipboard(\`${contentDisplay
-        .replace(/`/g, "\\`")
-        .replace(/\\/g, "\\\\")}\`, this)">📋</button>
+              <button type="button" class="copy-content-btn" data-copy-post="${post.id}" data-copy-field="content" title="Kopyala">📋 Kopyala</button>
             </div>
           </div>
         `
@@ -2420,9 +2426,7 @@ function createModernPostCard(post) {
             <span class="post-content-label">📝 Notlar</span>
             <div class="post-content-value">
               ${escapeHtml(post.notes)}
-              <button class="copy-content-btn" onclick="copyToClipboard(\`${post.notes
-        .replace(/`/g, "\\`")
-        .replace(/\\/g, "\\\\")}\`, this)">📋</button>
+              <button type="button" class="copy-content-btn" data-copy-post="${post.id}" data-copy-field="notes" title="Kopyala">📋 Kopyala</button>
             </div>
           </div>
         `
@@ -2878,7 +2882,7 @@ function createEditForm(post) {
         <div class="edit-form-group">
           <label class="edit-form-label">📎 Dosyalar</label>
           <div class="edit-file-upload-section">
-            <input type="file" name="files" id="edit-file-input-${post.id}" class="edit-file-input" multiple accept="image/*,video/*" onchange="handleEditFileSelect(${post.id}, event)">
+            <input type="file" name="files" id="edit-file-input-${post.id}" class="edit-file-input" multiple accept="image/*,video/*,.zip,.rar,.7z,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar,application/x-7z-compressed,.pdf,application/pdf" onchange="handleEditFileSelect(${post.id}, event)">
             <p style="margin: 8px 0 4px 0; font-size: 0.85rem; color: #6c757d;">Yeni dosyalar eklemek için seçin:</p>
             <div id="edit-new-files-preview-${post.id}" style="margin-top: 5px;"></div>
           </div>
@@ -2936,16 +2940,24 @@ function createEditForm(post) {
 // Edit hesap grupları oluştur
 function createEditAccountGroups(selectedAccounts) {
   const accountGroups = {
+    ana: "🏛️ Ana Hesaplar",
     avm: "🏢 AVM Hesapları",
     park: "🌳 Park Hesapları",
     konsept: "🍴 Konsept Hesapları",
     markalar: "🏷️ Marka Hesapları",
   };
 
+  // Aynı hesap birden fazla grupta olabilir (örn. ÖzdilekPark): her hesap bir kez gösterilir
+  const shownAccounts = new Set();
   return Object.keys(accountGroups)
     .map((groupKey) => {
       const groupTitle = accountGroups[groupKey];
-      const accounts = getAccountsByGroup(groupKey);
+      const accounts = getAccountsByGroup(groupKey).filter((a) => {
+        if (shownAccounts.has(a)) return false;
+        shownAccounts.add(a);
+        return true;
+      });
+      if (!accounts.length) return "";
 
       return `
       <div class="edit-account-group">
@@ -3241,7 +3253,7 @@ function renderEditNewFilesPreview(postId) {
     for (let i = 0; i < currentFiles.length; i++) {
       const file = currentFiles[i];
       const fileSize = (file.size / 1024 / 1024).toFixed(2);
-      const fileType = file.type && file.type.includes("image") ? "🖼️" : "🎬";
+      const fileType = fileTypeIcon(file.type, file.name);
       html += `
         <div class="file-item" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; background: rgba(52, 152, 219, 0.08); border: 1px dashed #3498db; border-radius: 6px; margin-bottom: 4px;">
           <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;">
@@ -3602,6 +3614,21 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
+// Kopyalama: tek, delege edilmiş dinleyici (metindeki tırnak/ters tırnak artık butonu bozmaz)
+const copyTextCache = new Map();
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest && e.target.closest("[data-copy-post]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = btn.dataset.copyPost;
+  const field = btn.dataset.copyField;
+  const post = allPosts.find((p) => String(p.id) === String(id));
+  let text = field === "content" ? copyTextCache.get(`${id}:content`) : post && post[field];
+  if (field === "content" && !text && post) text = post.content;
+  copyToClipboard(String(text || ""), btn);
+});
+
 // Kopyalama fonksiyonu
 function copyToClipboard(text, button) {
   // Modern tarayıcılarda clipboard API'sini dene
@@ -3626,14 +3653,18 @@ function fallbackCopyToClipboard(text, button) {
     // Textarea oluştur
     const textArea = document.createElement("textarea");
     textArea.value = text;
+    textArea.setAttribute("readonly", "");
     textArea.style.position = "fixed";
-    textArea.style.left = "-999999px";
-    textArea.style.top = "-999999px";
+    textArea.style.top = "0";
+    textArea.style.left = "0";
+    textArea.style.opacity = "0";
+    textArea.style.fontSize = "16px"; // iOS zoom önleme
     document.body.appendChild(textArea);
 
-    // Metni seç ve kopyala
+    // Metni seç ve kopyala (iOS için setSelectionRange gerekir)
     textArea.focus();
     textArea.select();
+    textArea.setSelectionRange(0, text.length);
 
     const successful = document.execCommand("copy");
     document.body.removeChild(textArea);
@@ -3654,12 +3685,13 @@ function showSuccessState(button) {
   const originalText = button.textContent;
   const originalBackground = button.style.background;
 
-  button.textContent = "✅";
+  button.textContent = "✅ Kopyalandı";
   button.style.background = "#27ae60";
+  if (typeof showToast === "function") showToast("📋 Panoya kopyalandı", "success", 1500);
 
   setTimeout(() => {
     button.textContent = originalText;
-    button.style.background = originalBackground || "#3498db";
+    button.style.background = originalBackground;
   }, 1500);
 }
 
@@ -3985,7 +4017,8 @@ function exportData() {
   window.open("/api/export", "_blank");
 }
 
-async function loadPosts() {
+let lastPostsSignature = "";
+async function loadPosts(options = {}) {
   const searchInput = document.getElementById("searchInput");
   const searchTerm = searchInput ? searchInput.value : "";
   const filter = searchInput ? searchInput.dataset.filter : "";
@@ -4013,7 +4046,12 @@ async function loadPosts() {
     }
 
     const response = await fetch(url);
-    let posts = await response.json();
+    const rawText = await response.text();
+    // Anlık senkron/yoklama ile gelen yeniden yüklemede veri aynıysa kartları baştan çizme
+    const signature = url + "|" + (document.getElementById("filterDate")?.value || "") + "|" + (document.getElementById("filterTime")?.value || "") + "|" + rawText;
+    if (options.skipIfUnchanged && signature === lastPostsSignature) return;
+    lastPostsSignature = signature;
+    let posts = JSON.parse(rawText);
     posts = posts.map(normalizePostAccounts);
     console.log(`${posts.length} post yüklendi`);
 
@@ -4211,16 +4249,13 @@ async function checkForUpdates() {
     if (result.activeViews) {
       updateActiveViewsUI(result.activeViews);
     }
-    if (result.whatsapp && isKutUser) {
-      updateWhatsAppPanelUI(result.whatsapp);
-    }
 
     if (result.lastUpdate > lastKnownUpdate) {
       console.log(
         "Veri değişikliği tespit edildi, postlar yeniden yükleniyor..."
       );
       lastKnownUpdate = result.lastUpdate;
-      await loadPosts();
+      await loadPosts({ skipIfUnchanged: true });
       showToast("📄 Veriler güncellendi!", "info", 2000);
       playNotificationSound('dataUpdate');
     }
@@ -4266,6 +4301,13 @@ const NOTIFICATION_SOUNDS = {
 
 // Web Audio API ile ses üretme (Base64 yerine daha temiz ve hafif)
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+// Tarayıcılar sesi ancak kullanıcı sayfaya bir kez dokunduktan/tıkladıktan sonra açar:
+// ilk etkileşimde ses motorunu uyandır ki geciken alarmı duyulsun.
+["pointerdown", "keydown", "touchstart"].forEach((evt) =>
+  document.addEventListener(evt, () => {
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  }, { passive: true })
+);
 
 function playNotificationSound(type) {
   if (!audioCtx) return;
@@ -4604,19 +4646,13 @@ function initializeLateWarning() {
     });
   }
 
-  // WhatsApp alarm/rapor butonu click listener
-  const waBtn = document.getElementById("lateWarningWhatsappBtn");
-  if (waBtn) {
-    waBtn.addEventListener("click", () => {
-      sendLatePostsReportToWhatsApp();
-    });
-  }
-
   // Her 30 saniyede bir otomatik kontrol et
   if (lateWarningInterval) {
     clearInterval(lateWarningInterval);
   }
   lateWarningInterval = setInterval(checkLatePosts, 30000);
+  // İlk kontrolü 30 sn beklemeden hemen yap
+  checkLatePosts();
 }
 
 async function focusOnPost(postId) {
@@ -4668,7 +4704,11 @@ async function focusOnPost(postId) {
           const toggleBtn = document.getElementById(`accordion-toggle-top-${postId}`);
           if (toggleBtn) toggleBtn.click();
         }
-        targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        // Kart açıldıktan sonra kartın en üstüne kaydır (uzun kartta ortalamak başlığı ekran dışında bırakıyordu)
+        setTimeout(() => {
+          const top = targetCard.getBoundingClientRect().top + window.scrollY - 12;
+          window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+        }, 50);
         targetCard.classList.add("plan-highlight");
         setTimeout(() => {
           targetCard.classList.remove("plan-highlight");
@@ -4678,7 +4718,24 @@ async function focusOnPost(postId) {
   }
 }
 
+// Ses kapalı/engelli olsa bile fark edilsin diye sekme başlığı yanıp söner
+const baseDocTitle = document.title;
+let titleBlinkTimer = null;
+function startTitleBlink() {
+  if (titleBlinkTimer) return;
+  let on = false;
+  titleBlinkTimer = setInterval(() => {
+    on = !on;
+    document.title = on ? `🚨 ${latePostIds.length} geciken paylaşım` : baseDocTitle;
+  }, 1000);
+}
+function stopTitleBlink() {
+  if (titleBlinkTimer) { clearInterval(titleBlinkTimer); titleBlinkTimer = null; }
+  document.title = baseDocTitle;
+}
+
 function startAlarmLoop() {
+  startTitleBlink();
   if (alarmInterval) return; // Zaten çalıyor
   
   // İlk çalma
@@ -4691,6 +4748,7 @@ function startAlarmLoop() {
 }
 
 function stopAlarmLoop() {
+  stopTitleBlink();
   if (alarmInterval) {
     clearInterval(alarmInterval);
     alarmInterval = null;
@@ -4703,8 +4761,6 @@ async function checkLatePosts() {
   
   if (!isEnabled) {
     if (floatingBtn) floatingBtn.style.display = "none";
-    const waBtn = document.getElementById("lateWarningWhatsappBtn");
-    if (waBtn) waBtn.style.display = "none";
     latePostIds = [];
     previousLatePostIds = [];
     stopAlarmLoop();
@@ -4739,14 +4795,8 @@ async function checkLatePosts() {
         
         // Sadece bugünün paylaşımları için kontrol et
         if (post.scheduledDate === currentDateStr) {
-          // Günlük planlanan paylaşımlarda sadece 1. gün (sequence = 1) olanlar için uyarı ver,
-          // 2. gün ve sonraki günlerdekiler için uyarı verme.
-          if (post.planBatchId && post.planSequence) {
-            const seq = parseInt(post.planSequence, 10);
-            if (!isNaN(seq) && seq > 1) {
-              return false;
-            }
-          }
+          // Günlük planlardaki her günün paylaşımı da kendi gününde uyarı verir
+          // (önceden sadece 1. gün uyarıyordu; 2. gün ve sonrası hiç uyarmıyordu).
           return post.scheduledTime < currentTimeStr;
         }
         return false;
@@ -4758,10 +4808,8 @@ async function checkLatePosts() {
     console.log(`Geciken post sayısı (Global): ${latePostIds.length}`, latePostIds);
 
     if (floatingBtn) {
-      const waBtn = document.getElementById("lateWarningWhatsappBtn");
       if (latePostIds.length > 0) {
         floatingBtn.style.display = "flex";
-        if (waBtn) waBtn.style.display = "flex";
         const countEl = document.getElementById("lateWarningCount");
         if (countEl) {
           countEl.textContent = latePostIds.length;
@@ -4769,312 +4817,10 @@ async function checkLatePosts() {
         startAlarmLoop();
       } else {
         floatingBtn.style.display = "none";
-        if (waBtn) waBtn.style.display = "none";
         stopAlarmLoop();
       }
     }
   } catch (err) {
     console.error("Geciken postları kontrol ederken hata oluştu:", err);
-  }
-}
-
-async function sendPostToWhatsApp(postId) {
-  showToast("⏳ WhatsApp'a gönderiliyor...", "info", 2000);
-  try {
-    const response = await fetch(`/api/posts/${postId}/whatsapp-share`, {
-      method: "POST"
-    });
-    const result = await response.json();
-    if (result.success) {
-      showToast("🟢 WhatsApp grubuna başarıyla gönderildi!", "success", 3000);
-    } else {
-      showToast(`❌ Hata: ${result.message}`, "error", 4000);
-    }
-  } catch (err) {
-    console.error("WhatsApp gönderim hatası:", err);
-    showToast("❌ WhatsApp gönderilemedi", "error", 4000);
-  }
-}
-
-async function sendLatePostsReportToWhatsApp() {
-  if (latePostIds.length === 0) {
-    showToast("Geciken paylaşım bulunmuyor", "info", 3000);
-    return;
-  }
-  showToast("⏳ Gecikme raporu WhatsApp'a gönderiliyor...", "info", 2000);
-  try {
-    const response = await fetch("/api/whatsapp/share-late", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ latePostIds })
-    });
-    const result = await response.json();
-    if (result.success) {
-      showToast("🚨 Gecikme raporu WhatsApp grubuna gönderildi!", "success", 3000);
-    } else {
-      showToast(`❌ Hata: ${result.message}`, "error", 4000);
-    }
-  } catch (err) {
-    console.error("WhatsApp gecikme raporu gönderim hatası:", err);
-    showToast("❌ WhatsApp raporu gönderilemedi", "error", 4000);
-  }
-}
-
-// ============================================================================
-// WHATSAPP BOT YÖNETİM PANELİ KODLARI
-// ============================================================================
-
-let isWhatsAppPanelOpen = false;
-let currentWhatsAppStatus = "disconnected";
-let isGroupsLoaded = false;
-
-function toggleWhatsAppPanel() {
-  const panelBody = document.getElementById("whatsappPanelBody");
-  if (!panelBody) return;
-  
-  isWhatsAppPanelOpen = !isWhatsAppPanelOpen;
-  panelBody.style.display = isWhatsAppPanelOpen ? "block" : "none";
-}
-
-function updateWhatsAppPanelUI(whatsapp) {
-  const statusBadge = document.getElementById("whatsappPanelStatusBadge");
-  const qrContainer = document.getElementById("whatsappQrContainer");
-  const qrImage = document.getElementById("whatsappQrImage");
-  const activeContainer = document.getElementById("whatsappActiveContainer");
-  const userInfoEl = document.getElementById("whatsappConnectedUserInfo");
-  
-  if (!statusBadge) return;
-  
-  // Durum rozetini ve renkleri güncelle
-  statusBadge.className = `whatsapp-status-badge state-${whatsapp.status}`;
-  
-  if (whatsapp.status === "disconnected") {
-    statusBadge.textContent = "Bağlı Değil";
-    if (qrContainer) qrContainer.style.display = "none";
-    if (activeContainer) activeContainer.style.display = "none";
-    isGroupsLoaded = false;
-  } 
-  else if (whatsapp.status === "connecting") {
-    statusBadge.textContent = "Bağlantı Aranıyor / QR Kod";
-    if (activeContainer) activeContainer.style.display = "none";
-    isGroupsLoaded = false;
-    
-    // QR kodu varsa göster
-    if (whatsapp.qr) {
-      if (qrContainer) qrContainer.style.display = "flex";
-      if (qrImage) {
-        qrImage.innerHTML = `<img src="${whatsapp.qr}" style="width:100%; height:100%; object-fit:contain;" alt="QR Code" />`;
-      }
-    } else {
-      if (qrContainer) qrContainer.style.display = "flex";
-      if (qrImage) qrImage.innerHTML = `<span>QR Kod bekleniyor...</span>`;
-    }
-  } 
-  else if (whatsapp.status === "connected") {
-    statusBadge.textContent = "Bağlandı";
-    if (qrContainer) qrContainer.style.display = "none";
-    if (activeContainer) activeContainer.style.display = "flex";
-    
-    if (userInfoEl) {
-      userInfoEl.textContent = `Kullanıcı: ${whatsapp.userInfo || "Bilinmiyor"}`;
-    }
-
-    const manualInput = document.getElementById("whatsappManualGroupId");
-    if (manualInput && !manualInput.value && whatsapp.targetGroupId) {
-      manualInput.value = whatsapp.targetGroupId;
-    }
-    
-    if (!isGroupsLoaded) {
-      loadWhatsAppGroups(whatsapp.targetGroupId);
-    }
-  }
-  
-  currentWhatsAppStatus = whatsapp.status;
-}
-
-async function loadWhatsAppGroups(savedGroupId) {
-  const groupSelect = document.getElementById("whatsappGroupSelect");
-  const manualInput = document.getElementById("whatsappManualGroupId");
-  if (!groupSelect) return;
-  
-  isGroupsLoaded = true;
-  try {
-    const response = await fetch("/api/whatsapp/groups");
-    const result = await response.json();
-    
-    if (result.success && result.groups) {
-      groupSelect.innerHTML = `<option value="">-- Hedef Grubu Seçin --</option>`;
-      result.groups.forEach(group => {
-        const option = document.createElement("option");
-        option.value = group.id;
-        option.textContent = group.name;
-        if (group.id === savedGroupId) {
-          option.selected = true;
-        }
-        groupSelect.appendChild(option);
-      });
-      isGroupsLoaded = true;
-      
-      if (savedGroupId && manualInput && !manualInput.value) {
-        manualInput.value = savedGroupId;
-      }
-    }
-  } catch (err) {
-    console.error("WhatsApp grupları yüklenirken hata oluştu:", err);
-  }
-}
-
-async function refreshWhatsAppGroupsClick() {
-  const refreshBtn = document.getElementById("refreshWhatsappGroupsBtn");
-  if (refreshBtn) {
-    refreshBtn.disabled = true;
-    refreshBtn.textContent = "⌛...";
-  }
-  
-  showToast("⏳ Gruplar güncelleniyor...", "info", 2000);
-  isGroupsLoaded = false;
-  
-  const currentSelected = document.getElementById("whatsappGroupSelect").value || document.getElementById("whatsappManualGroupId").value;
-  await loadWhatsAppGroups(currentSelected);
-  
-  if (refreshBtn) {
-    refreshBtn.disabled = false;
-    refreshBtn.innerHTML = "🔄 Yenile";
-  }
-  showToast("🟢 Gruplar yenilendi!", "success", 2000);
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  const saveBtn = document.getElementById("saveWhatsappGroupBtn");
-  if (saveBtn) {
-    saveBtn.addEventListener("click", async () => {
-      const groupSelect = document.getElementById("whatsappGroupSelect");
-      const manualInput = document.getElementById("whatsappManualGroupId");
-      
-      const targetGroupId = (groupSelect && groupSelect.value) || (manualInput && manualInput.value);
-      if (!targetGroupId) {
-        showToast("Lütfen bir grup seçin veya manuel ID girin!", "warning", 3000);
-        return;
-      }
-      
-      try {
-        const response = await fetch("/api/whatsapp/config", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ targetGroupId })
-        });
-        const result = await response.json();
-        if (result.success) {
-          showToast("🎯 WhatsApp hedef grubu kaydedildi!", "success", 3000);
-          if (groupSelect && !groupSelect.value && manualInput) {
-            const matchedOption = Array.from(groupSelect.options).find(opt => opt.value === targetGroupId);
-            if (matchedOption) matchedOption.selected = true;
-          }
-        } else {
-          showToast(`❌ Hata: ${result.message}`, "error", 4000);
-        }
-      } catch (err) {
-        console.error("WhatsApp grup kaydetme hatası:", err);
-        showToast("❌ Grup kaydedilemedi", "error", 4000);
-      }
-    });
-  }
-});
-
-async function fetchGroupJidFromBot() {
-  const fetchBtn = document.getElementById("fetchWhatsappGroupBtn");
-  if (fetchBtn) {
-    fetchBtn.disabled = true;
-    fetchBtn.textContent = "⌛...";
-  }
-  
-  showToast("⏳ Son grup ID'si sunucudan alınıyor...", "info", 2000);
-  try {
-    const response = await fetch("/api/whatsapp/latest-detected-group");
-    const result = await response.json();
-    
-    if (result.success && result.groupId) {
-      const manualInput = document.getElementById("whatsappManualGroupId");
-      if (manualInput) {
-        manualInput.value = result.groupId;
-        showToast("🟢 Grup ID'si başarıyla çekildi!", "success", 3000);
-      }
-    } else {
-      showToast("❌ Gruptan henüz !grup mesajı algılanmadı.", "warning", 4000);
-    }
-  } catch (err) {
-    console.error("Grup ID çekme hatası:", err);
-    showToast("❌ ID çekilemedi", "error", 4000);
-  }
-  
-  if (fetchBtn) {
-    fetchBtn.disabled = false;
-    fetchBtn.innerHTML = "🔍 Gruptan Çek";
-  }
-}
-
-async function whatsappReconnect() {
-  const reconnectBtn = document.getElementById("whatsappReconnectBtn");
-  if (reconnectBtn) {
-    reconnectBtn.disabled = true;
-    reconnectBtn.textContent = "⌛ Yeniden Başlatılıyor...";
-  }
-  
-  showToast("⏳ WhatsApp botu yeniden başlatılıyor...", "info", 2000);
-  try {
-    const response = await fetch("/api/whatsapp/reconnect", { method: "POST" });
-    const result = await response.json();
-    if (result.success) {
-      showToast("🟢 Yeniden başlatma tetiklendi! QR kod veya bağlantı aranıyor...", "success", 4000);
-    } else {
-      showToast(`❌ Hata: ${result.message}`, "error", 4000);
-    }
-  } catch (err) {
-    console.error("Yeniden bağlanma tetikleme hatası:", err);
-    showToast("❌ İşlem başarısız oldu", "error", 4000);
-  }
-  
-  if (reconnectBtn) {
-    reconnectBtn.disabled = false;
-    reconnectBtn.innerHTML = "⚡ Tekrar Bağlan";
-  }
-}
-
-async function whatsappDisconnect() {
-  if (!confirm("WhatsApp bağlantısını tamamen kesmek ve tüm oturum bilgilerini sıfırlamak istediğinize emin misiniz? (Yeni QR kod okutmanız gerekecektir.)")) {
-    return;
-  }
-  
-  const disconnectBtn = document.getElementById("whatsappDisconnectBtn");
-  if (disconnectBtn) {
-    disconnectBtn.disabled = true;
-    disconnectBtn.textContent = "⌛ Bağlantı Kesiliyor...";
-  }
-  
-  showToast("⏳ Oturum temizleniyor ve sıfırlanıyor...", "info", 2000);
-  try {
-    const response = await fetch("/api/whatsapp/disconnect", { method: "POST" });
-    const result = await response.json();
-    if (result.success) {
-      showToast("🟢 Oturum başarıyla sıfırlandı! Yeni QR kod bekleniyor...", "success", 4000);
-      const qrContainer = document.getElementById("whatsappQrContainer");
-      if (qrContainer) qrContainer.style.display = "flex";
-      const activeContainer = document.getElementById("whatsappActiveContainer");
-      if (activeContainer) activeContainer.style.display = "none";
-    } else {
-      showToast(`❌ Hata: ${result.message}`, "error", 4000);
-    }
-  } catch (err) {
-    console.error("Bağlantı kesme tetikleme hatası:", err);
-    showToast("❌ İşlem başarısız oldu", "error", 4000);
-  }
-  
-  if (disconnectBtn) {
-    disconnectBtn.disabled = false;
-    disconnectBtn.innerHTML = "🔌 Bağlantıyı Kes";
   }
 }

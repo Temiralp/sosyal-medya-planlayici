@@ -1,0 +1,439 @@
+﻿<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
+  <title>ÖZDİLEK&SEMANTİK SOSYAL MEDYA PLANLAMA SİSTEMİ</title>
+  <link rel="stylesheet" href="style.css?v=2.0.6" />
+</head>
+
+<body>
+  <!-- Sticky Message Container -->
+  <div id="messageContainer" class="message-container"></div>
+
+  <div class="container">
+    <div class="top-header">
+      <h1>ÖZDİLEK&SEMANTİK SOSYAL MEDYA PLANLAMA SİSTEMİ</h1>
+      <div class="top-header-actions">
+        <!-- Geç Kalınmış Paylaşım Uyarısı Aktif/Pasif Toggle -->
+        <label class="late-warning-toggle" title="Geç Kalınmış Paylaşım Uyarısı">
+          <input type="checkbox" id="lateWarningToggle" />
+          <span class="late-warning-toggle-slider"></span>
+          <span class="late-warning-toggle-label">⏰ Geciken Uyarı</span>
+        </label>
+
+        <button id="darkModeToggle" class="btn"
+          style="background-color: #34495e; color: white; display: inline-flex; align-items: center; justify-content: center; height: 36px; width: 36px; padding: 0; border-radius: 6px; font-size: 14px; border: none; cursor: pointer;" title="Karanlık Mod">
+          🌙
+        </button>
+        <a href="https://mkafka.ozdilekteyim.com/auth/login" target="_blank" class="btn"
+          style="background-color: orange; color: white; text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; border: none;">Özdilek Portal</a>
+        <button id="holdingSharingBtn" class="btn-holding-sharing" style="height: 36px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 700; box-sizing: border-box;">Holding Paylaşımı</button>
+        <a href="https://suite.adjust.com/login" target="_blank" class="btn"
+          style="background-color: black; color: white; text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; border: none;">Adjust</a>
+        <a href="/yeni" class="btn" title="Yeni arayüzü dene. Oradaki 'Eski sürüm' butonuyla istediğin an geri dönebilirsin."
+          style="background: linear-gradient(135deg, #6366f1, #8b5cf6); color: white; text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 700; border: none; white-space: nowrap;">✨ Yeni Sürümü Dene</a>
+        <a href="/logout" class="btn btn-danger btn-sm" style="text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; border: none;">Çıkış Yap</a>
+      </div>
+    </div>
+
+
+    <!-- Form -->
+    <div class="card">
+      <form id="postForm" enctype="multipart/form-data">
+        <!-- Post/Story Seçimi -->
+        <div class="content-type-section">
+          <label>İçerik Türü</label>
+          <div class="content-type-options">
+            <label class="radio-option">
+              <input type="radio" name="contentType" value="post" checked />
+              <span>📝 Post</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="contentType" value="story" />
+              <span>📱 Story</span>
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="contentType" value="combined" />
+              <span>📝📱 Post ve Story</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Başlık Alanı -->
+        <div class="title-section">
+          <label for="title">📝 Paylaşım Başlığı *</label>
+          <input type="text" id="title" name="title" placeholder="Paylaşım başlığınızı buraya yazın..." required />
+        </div>
+
+        <div class="form-grid">
+          <!-- Post İçeriği -->
+          <div id="postContent">
+            <label>İçerik</label>
+            <textarea id="content" name="content" placeholder="Paylaşacağınız post metnini buraya yazın..."></textarea>
+            <div class="ai-checkbox-wrapper" style="margin-top: 8px; display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" id="isAiGenerated" name="isAiGenerated" style="width: auto; margin: 0; cursor: pointer;" />
+              <label for="isAiGenerated" style="margin: 0; cursor: pointer; font-size: 0.85rem; font-weight: normal; user-select: none;">🤖 Yapay Zeka İçeriği (Açıklama metni ekler)</label>
+            </div>
+          </div>
+
+          <!-- Story İçeriği -->
+          <div id="storyContent" style="display: none">
+            <div class="story-fields">
+              <div>
+                <label>Link URL'si</label>
+                <input type="url" id="storyLink" name="storyLink" placeholder="https://..." />
+              </div>
+              <div>
+                <label>Link Başlığı</label>
+                <input type="text" id="storyLinkTitle" name="storyLinkTitle"
+                  placeholder="Link başlığını buraya yazın..." />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label>Tarih</label>
+            <input type="date" id="scheduledDate" name="scheduledDate" required />
+          </div>
+          <div>
+            <label>Saat</label>
+            <input type="time" id="scheduledTime" name="scheduledTime" required />
+          </div>
+        </div>
+
+        <div class="schedule-planner">
+          <div class="planner-top">
+            <div>
+              <label>Planlama Modu</label>
+              <p class="planner-description">
+                Tek seferlik planların yanı sıra günlük tekrarlarını burada
+                oluşturabilirsiniz. Yukarıdaki tarih ve saat alanı seçtiğiniz
+                tüm günler için referans alınır.
+              </p>
+            </div>
+            <div class="planner-mode-options">
+              <label class="radio-option small">
+                <input type="radio" name="plannerMode" value="single" checked />
+                <span>Tek Seferlik</span>
+              </label>
+              <label class="radio-option small">
+                <input type="radio" name="plannerMode" value="daily" />
+                <span>Her Gün</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="planner-mode-fields" data-mode="daily">
+            <div>
+              <label for="dailyStartDate">Başlangıç Tarihi</label>
+              <input type="date" id="dailyStartDate" />
+            </div>
+            <div>
+              <label for="dailyEndDate">Bitiş Tarihi</label>
+              <input type="date" id="dailyEndDate" />
+            </div>
+          </div>
+
+          <div class="planner-actions">
+            <button type="button" id="addManualDateBtn" class="btn btn-outline">
+              ➕ Tarihi Listeye Ekle
+            </button>
+            <button type="button" id="generatePlanBtn" class="btn btn-secondary">
+              ⚙️ Otomatik Planla
+            </button>
+            <button type="button" id="clearPlannedDatesBtn" class="btn btn-text">
+              Temizle
+            </button>
+          </div>
+
+          <div class="planned-dates-wrapper" id="plannedDatesWrapper">
+            <div class="planned-dates-head">
+              <span>Planlanan Tarihler</span>
+              <span id="plannedDatesCount" class="badge">0</span>
+            </div>
+            <ul id="plannedDatesList" class="planned-dates"></ul>
+            <p class="planner-hint">
+              Liste boşsa sadece tek tarih planlanır. Liste dolu olduğunda her
+              tarih için ayrı paylaşım oluşur.
+            </p>
+          </div>
+        </div>
+
+        <!-- Paylaşım Notu -->
+        <div class="notes-section">
+          <label for="notes">📝 Paylaşım Notu</label>
+          <textarea id="notes" name="notes" placeholder="Bu paylaşım için özel notlarınızı buraya yazabilirsiniz..."
+            rows="3"></textarea>
+        </div>
+
+        <div class="file-section">
+          <label>Dosya Yükle (Birden fazla dosya seçebilirsiniz)</label>
+          <input type="file" id="fileInput" name="files" accept="image/*,video/*,.zip,.rar,.7z,application/zip,application/x-zip-compressed,application/x-rar-compressed,application/vnd.rar,application/x-7z-compressed,.pdf,application/pdf" class="file-input" multiple />
+          <div id="filePreview" class="file-preview"></div>
+
+          <!-- Upload Progress -->
+          <div id="uploadProgress" class="upload-progress" style="display: none">
+            <div class="progress-info">
+              <span id="progressText">Dosyalar yükleniyor...</span>
+              <span id="progressPercent">0%</span>
+            </div>
+            <div class="progress-bar">
+              <div id="progressFill" class="progress-fill"></div>
+            </div>
+            <div id="uploadSpeed" class="upload-speed"></div>
+          </div>
+        </div>
+
+        <div class="form-bottom">
+          <span id="selectedCount">0 hesap seçili</span>
+          <div class="form-buttons">
+            <button type="submit" class="btn btn-primary">
+              📤 Paylaşımı Planla
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- Hesap Seçimi -->
+    <div class="card">
+      <div class="account-header">
+        <h2>📋 Hesap Seçimi</h2>
+        <div class="group-buttons">
+          <button type="button" class="btn btn-success btn-sm" onclick="selectAll()">
+            Tümünü Seç
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="selectGroup('ana')">
+            🏛️ Ana Hesaplar
+          </button>
+          <button type="button" class="btn btn-info btn-sm" onclick="selectGroup('avm')">
+            🏢 AVM Hesapları
+          </button>
+          <button type="button" class="btn btn-purple btn-sm" onclick="selectGroup('park')">
+            🌳 Park Hesapları
+          </button>
+          <button type="button" class="btn btn-orange btn-sm" onclick="selectGroup('konsept')">
+            🍴 Konsept
+          </button>
+          <button type="button" class="btn btn-gray btn-sm" onclick="selectGroup('markalar')">
+            🏷️ Markalar
+          </button>
+          <button type="button" class="btn btn-warning btn-sm" onclick="selectGroup('test')">
+            🧪 Test Hesapları
+          </button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="clearAll()">
+            Temizle
+          </button>
+        </div>
+      </div>
+
+      <div class="account-groups">
+        <!-- Ana Hesaplar -->
+        <div class="account-group">
+          <h3 class="group-title ana-title">🏛️ Ana Hesaplar</h3>
+          <div class="accounts-list" id="anaAccounts"></div>
+        </div>
+
+        <!-- AVM Hesapları -->
+        <div class="account-group">
+          <h3 class="group-title avm-title">🏢 AVM Hesapları</h3>
+          <div class="accounts-list" id="avmAccounts"></div>
+        </div>
+
+        <!-- Park Hesapları -->
+        <div class="account-group">
+          <h3 class="group-title park-title">🌳 Park Hesapları</h3>
+          <div class="accounts-list" id="parkAccounts"></div>
+        </div>
+
+        <!-- Konsept Hesapları -->
+        <div class="account-group">
+          <h3 class="group-title konsept-title">🍴 Konsept Hesapları</h3>
+          <div class="accounts-list" id="konseptAccounts"></div>
+        </div>
+
+        <!-- Marka Hesapları -->
+        <div class="account-group">
+          <h3 class="group-title markalar-title">🏷️ Marka Hesapları</h3>
+          <div class="accounts-list" id="markalarAccounts"></div>
+        </div>
+
+        <!-- Test Hesapları -->
+        <div class="account-group">
+          <h3 class="group-title test-title">🧪 Test Hesapları</h3>
+          <div class="accounts-list" id="testAccounts"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Paylaşım Listesi -->
+    <div class="card">
+      <div class="posts-header">
+        <h2>📋 Paylaşım Listesi (<span id="postCount">0</span> / <span id="totalShareCount">0</span>)</h2>
+        <div class="filter-controls">
+          <input type="text" id="searchInput" placeholder="Ara..." />
+          <button id="todayFilterBtn" class="btn btn-info btn-sm">
+            Bugünkü Paylaşımlar
+          </button>
+        </div>
+        <div class="date-time-filter">
+          <div class="date-time-filter-inputs">
+            <div>
+              <label for="filterDate">Tarih</label>
+              <input type="date" id="filterDate" />
+            </div>
+            <div>
+              <label for="filterTime">Saat</label>
+              <input type="time" id="filterTime" />
+            </div>
+            <button id="applyDateTimeFilterBtn" class="btn btn-primary btn-sm">
+              🔍 Filtrele
+            </button>
+            <button id="clearDateTimeFilterBtn" class="btn btn-secondary btn-sm">
+              ✖️ Temizle
+            </button>
+          </div>
+        </div>
+        <div class="content-type-filter">
+          <button class="btn btn-secondary btn-sm" data-filter="all">
+            Tümü
+          </button>
+          <button class="btn btn-secondary btn-sm" data-filter="post">
+            Postlar
+          </button>
+          <button class="btn btn-secondary btn-sm" data-filter="story">
+            Storyler
+          </button>
+          <button class="btn btn-secondary btn-sm" data-filter="combined">
+            Post ve Story
+          </button>
+          <button class="btn btn-secondary btn-sm" data-filter="daily">
+            📅 Günlük Paylaşımlar
+          </button>
+          <button class="btn btn-secondary btn-sm" data-filter="hide-daily">
+            Günlükleri Gizle
+          </button>
+        </div>
+        <div class="status-filter" style="margin-top: 10px;">
+          <button class="btn btn-secondary btn-sm active" data-status="">
+            Tüm Durumlar
+          </button>
+          <button class="btn btn-secondary btn-sm" data-status="planlandı">
+            📅 Planlandı
+          </button>
+          <button class="btn btn-secondary btn-sm" data-status="yapıldı">
+            ✅ Yapıldı
+          </button>
+          <button class="btn btn-secondary btn-sm" data-status="beklemede">
+            ⏳ Beklemede
+          </button>
+        </div>
+        <div class="posts-info">
+          <span id="pageInfo">Sayfa 1 / 1</span>
+          <span class="posts-per-page-info">Sayfa başına 10 paylaşım</span>
+        </div>
+      </div>
+
+      <!-- Modern Posts Container -->
+      <div class="posts-container" id="postsContainer">
+        <div class="no-posts-message" id="noPostsMessage">
+          <div class="no-posts-icon">📝</div>
+          <h3>Henüz paylaşım yok</h3>
+          <p>İlk paylaşımınızı oluşturmak için yukarıdaki formu kullanın.</p>
+        </div>
+      </div>
+
+      <!-- Legacy Table (gizli, sadece gerektiğinde kullanılacak) -->
+      <div class="table-container" style="display: none">
+        <table id="postsTable">
+          <thead>
+            <tr>
+              <th width="30px"></th>
+              <th>Tür</th>
+              <th>İçerik</th>
+              <th>Notlar</th>
+              <th>Tarih</th>
+              <th>Saat</th>
+              <th>Dosya</th>
+              <th>Progress</th>
+              <th>Durum</th>
+              <th>Oluşturulma Tarihi</th>
+              <th>İşlem</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td colspan="11" style="text-align: center; padding: 30px; color: #666">
+                Henüz paylaşım yok
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Sayfalama Kontrolleri -->
+      <div class="pagination-container" id="paginationContainer" style="display: none">
+        <div class="pagination-info">
+          <span id="showingInfo">1-10 arası gösteriliyor, toplam 0 paylaşım</span>
+        </div>
+        <div class="pagination-controls">
+          <button id="firstPageBtn" class="btn btn-secondary btn-sm" onclick="goToPage(1)">
+            «« İlk
+          </button>
+          <button id="prevPageBtn" class="btn btn-secondary btn-sm" onclick="goToPage(currentPage - 1)">
+            ‹ Önceki
+          </button>
+          <div class="page-numbers" id="pageNumbers">
+            <!-- Sayfa numaraları buraya gelecek -->
+          </div>
+          <button id="nextPageBtn" class="btn btn-secondary btn-sm" onclick="goToPage(currentPage + 1)">
+            Sonraki ›
+          </button>
+          <button id="lastPageBtn" class="btn btn-secondary btn-sm" onclick="goToPage(totalPages)">
+            Son »»
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Holding Sharing Checklist Modal -->
+  <div id="holdingModal" class="holding-modal">
+    <div class="holding-modal-content">
+      <div class="holding-modal-header">
+        <h2>🏢 Holding Paylaşımı Kontrol Listesi</h2>
+        <span class="holding-modal-close" id="holdingModalClose">&times;</span>
+      </div>
+      <div class="holding-modal-tabs">
+        <button class="holding-tab-btn active" data-tab="post">📝 Post</button>
+        <button class="holding-tab-btn" data-tab="reels">🎬 Reels</button>
+        <button class="holding-tab-btn" data-tab="triple">📚 3lü Post</button>
+        <button class="holding-tab-btn" data-tab="story">📱 Story</button>
+      </div>
+      <div class="holding-modal-body">
+        <div id="holdingChecklistContainer"></div>
+      </div>
+      <div class="holding-modal-footer">
+        <button id="resetChecklistBtn" style="background-color: #7f8c8d; color: white; border: none; padding: 0.35rem 0.75rem; border-radius: 4px; cursor: pointer; font-size: 0.85rem; font-weight: 600;">Temizle</button>
+        <button id="closeChecklistBtn" style="background-color: #e74c3c; color: white; border: none; padding: 0.35rem 0.75rem; border-radius: 4px; cursor: pointer; font-size: 0.85rem; font-weight: 600; margin-left: 10px;">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Late Warning Floating Group -->
+  <div class="late-warning-container">
+    <!-- Main Warning Button -->
+    <div id="lateWarningFloatingBtn" class="late-warning-floating-btn" style="display: none;">
+      <span class="late-warning-icon">🚨</span>
+      <span class="late-warning-count" id="lateWarningCount">0</span>
+      <span class="late-warning-text">paylaşım gecikti</span>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="script.js?v=2.0.6"></script>
+</body>
+
+</html>

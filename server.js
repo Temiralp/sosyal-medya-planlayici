@@ -61,9 +61,29 @@ app.get("/logout", (req, res) => {
   res.redirect("/login.html");
 });
 
+// ============================================================================
+// ARAYÜZ SÜRÜMÜ SEÇİMİ (eski / yeni)
+// Varsayılan: eski arayüz. Kullanıcı sağ üstteki butonla yeni sürüme geçebilir,
+// seçimi tarayıcıda "ui_version" çerezinde 1 yıl saklanır. İstediği an geri döner.
+// ============================================================================
+const UI_COOKIE = "ui_version";
+const UI_COOKIE_OPTS = { maxAge: 365 * 24 * 60 * 60 * 1000, sameSite: "lax" };
+
+app.get("/yeni", (req, res) => {
+  res.cookie(UI_COOKIE, "yeni", UI_COOKIE_OPTS);
+  res.redirect("/");
+});
+
+app.get("/eski", (req, res) => {
+  res.cookie(UI_COOKIE, "eski", UI_COOKIE_OPTS);
+  res.redirect("/");
+});
+
 // Protected File Routes
 app.get("/", isAuthenticated, (req, res) => {
-  res.sendFile(path.join(__dirname, "private", "dashboard.html"));
+  res.set("Cache-Control", "no-store");
+  const file = req.cookies[UI_COOKIE] === "yeni" ? "dashboard.html" : "dashboard-eski.html";
+  res.sendFile(path.join(__dirname, "private", file));
 });
 
 // Protect all API routes
@@ -315,278 +335,12 @@ const notifyPostUpdate = () => {
   }
 };
 
-// ============================================================================
-// WHATSAPP BOT ENTEGRASYONU (whatsapp-web.js)
-// ============================================================================
-const { Client, LocalAuth, MessageMedia } = require("whatsapp-web.js");
-const qrcode = require("qrcode");
-
-let whatsappState = {
-  status: "disconnected", // disconnected, connecting, connected
-  qr: "",
-  userInfo: null
-};
-
-let whatsappConfig = {
-  targetGroupId: ""
-};
-
-const configPath = path.join(__dirname, "data", "whatsapp_config.json");
-
-function loadWhatsappConfig() {
-  try {
-    if (fs.existsSync(configPath)) {
-      whatsappConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-    }
-  } catch (err) {
-    console.error("WhatsApp config okuma hatası:", err);
-  }
-}
-loadWhatsappConfig();
-
-function saveWhatsappConfig() {
-  try {
-    const dir = path.dirname(configPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(configPath, JSON.stringify(whatsappConfig, null, 2), "utf-8");
-  } catch (err) {
-    console.error("WhatsApp config yazma hatası:", err);
-  }
-}
-
-// WhatsApp Client oluştur
-// WhatsApp Client oluştur
-let client = new Client({
-  authStrategy: new LocalAuth({
-    dataPath: path.join(__dirname, ".wwebjs_auth")
-  }),
-  puppeteer: {
-    headless: true,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox"
-    ]
-  }
-});
-
-function registerClientEvents(c) {
-  c.on("qr", (qr) => {
-    console.log("WhatsApp QR kodu üretildi");
-    qrcode.toDataURL(qr, (err, url) => {
-      if (err) {
-        console.error("QR kod oluşturma hatası:", err);
-        return;
-      }
-      whatsappState.status = "connecting";
-      whatsappState.qr = url;
-      whatsappState.userInfo = null;
-      io.emit("whatsappStatus", whatsappState);
-    });
-  });
-
-  c.on("ready", () => {
-    console.log("WhatsApp Bot hazır!");
-    whatsappState.status = "connected";
-    whatsappState.qr = "";
-    whatsappState.userInfo = c.info.pushname || c.info.wid.user;
-    io.emit("whatsappStatus", whatsappState);
-  });
-
-  c.on("authenticated", () => {
-    console.log("WhatsApp oturumu doğrulandı");
-  });
-
-  c.on("auth_failure", (msg) => {
-    console.error("WhatsApp doğrulama hatası:", msg);
-    whatsappState.status = "disconnected";
-    whatsappState.qr = "";
-    whatsappState.userInfo = null;
-    io.emit("whatsappStatus", whatsappState);
-  });
-
-  c.on("disconnected", (reason) => {
-    console.log("WhatsApp bağlantısı koptu:", reason);
-    whatsappState.status = "disconnected";
-    whatsappState.qr = "";
-    whatsappState.userInfo = null;
-    io.emit("whatsappStatus", whatsappState);
-  });
-
-  c.on("message_create", async (msg) => {
-    if (msg.body === "!grup" || msg.body === "!group" || msg.body.includes("!grup")) {
-      try {
-        const chatJid = msg.fromMe ? msg.to : msg.from;
-        latestDetectedGroupId = chatJid;
-        console.log("=========================================");
-        console.log("WHATSAPP HEDEF SOHBET/GRUP ID TESPİT EDİLDİ:", chatJid);
-        console.log("=========================================");
-        
-        try {
-          await c.sendMessage(chatJid, `Bu grubun ID'si: ${chatJid}\n\nBu ID'yi kopyalayıp paneldeki ilgili alana yapıştırabilir veya panelden "Gruptan ID'yi Çek" butonuna basabilirsiniz.`);
-        } catch (sendErr) {
-          console.log("Bot yanıt gönderemedi (mesaj iletilemedi):", sendErr.message || sendErr);
-        }
-      } catch (err) {
-        console.error("!grup komutu işlenirken hata:", err);
-      }
-    }
-  });
-}
-
-registerClientEvents(client);
-
-let latestDetectedGroupId = "";
-
-async function recreateWhatsappClient(clearSession = false) {
-  console.log(`[WhatsApp] Yeniden başlatma tetiklendi. Oturum temizleme: ${clearSession}`);
-  
-  whatsappState.status = "connecting";
-  whatsappState.qr = "";
-  whatsappState.userInfo = null;
-  io.emit("whatsappStatus", whatsappState);
-
-  try {
-    if (client) {
-      console.log("[WhatsApp] Eski istemci yok ediliyor...");
-      await client.destroy();
-      console.log("[WhatsApp] Eski istemci başarıyla yok edildi. 3 saniye bekleniyor...");
-      await new Promise(resolve => setTimeout(resolve, 3000));
-    }
-  } catch (err) {
-    console.log("[WhatsApp] Eski istemci yok edilirken hata (yoksayılıyor):", err.message || err);
-  }
-
-  // Arka plan Chrome süreçlerini temizle (dosya kilitlerini önlemek için) - Senkron bekleyelim
-  await new Promise((resolve) => {
-    try {
-      const { exec } = require("child_process");
-      exec('powershell "Get-CimInstance Win32_Process -Filter \\"Name = \'chrome.exe\'\\" | Where-Object { $_.CommandLine -like \'*wwebjs_auth*\' } | ForEach-Object { Stop-Process $_.ProcessId -Force }"', (err) => {
-        if (err) console.log("[WhatsApp] Arka plan Chrome temizleme hatası:", err.message);
-        resolve();
-      });
-    } catch (killErr) {
-      console.log("[WhatsApp] Arka plan Chrome temizleme hatası:", killErr.message);
-      resolve();
-    }
-  });
-
-  if (clearSession) {
-    try {
-      const fsExtra = require("fs");
-      const authPath = path.join(__dirname, ".wwebjs_auth");
-      const cachePath = path.join(__dirname, ".wwebjs_cache");
-      if (fsExtra.existsSync(authPath)) {
-        fsExtra.rmSync(authPath, { recursive: true, force: true });
-      }
-      if (fsExtra.existsSync(cachePath)) {
-        fsExtra.rmSync(cachePath, { recursive: true, force: true });
-      }
-      console.log("[WhatsApp] Oturum ve önbellek klasörleri silindi.");
-    } catch (fsErr) {
-      console.log("[WhatsApp] Oturum klasörleri silinirken hata:", fsErr.message);
-    }
-  }
-
-  client = new Client({
-    authStrategy: new LocalAuth({
-      dataPath: path.join(__dirname, ".wwebjs_auth")
-    }),
-    puppeteer: {
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox"
-      ]
-    }
-  });
-
-  registerClientEvents(client);
-
-  try {
-    client.initialize();
-  } catch (error) {
-    console.error("WhatsApp bot başlatma hatası:", error);
-  }
-}
-
-try {
-  client.initialize();
-} catch (error) {
-  console.error("WhatsApp bot başlatma hatası:", error);
-}
-
 // Socket bağlantılarını dinle
 io.on("connection", (socket) => {
   console.log("Soket bağlantısı kuruldu:", socket.id);
   // Bağlanan kullanıcıya güncel durum bilgisini hemen gönder
-  socket.emit("whatsappStatus", whatsappState);
   socket.emit("postsUpdated", { lastUpdate: lastDataUpdate });
 });
-
-// Helper function to send post via WhatsApp Web Bot
-async function sendPostToWhatsappBot(post) {
-  console.log(`[WhatsApp Bot] Gönderim başlatıldı. Hedef: ${whatsappConfig.targetGroupId}, Post ID: ${post.id}`);
-  if (whatsappState.status !== "connected") {
-    throw new Error("WhatsApp botu bağlı değil.");
-  }
-  if (!whatsappConfig.targetGroupId) {
-    throw new Error("Hedef WhatsApp grubu seçilmemiş.");
-  }
-
-  let text = `📢 *SOSYAL MEDYA PAYLAŞIM DETAYI*\n\n`;
-  text += `*Başlık:* ${post.title || "-"}\n`;
-  const typeStr = post.contentType === "story" ? "Story" : post.contentType === "combined" ? "Post ve Story" : "Post";
-  text += `*Tür:* ${typeStr}\n`;
-  text += `*Tarih:* ${post.scheduledDate} • ${post.scheduledTime}\n`;
-  if (post.content) {
-    text += `\n*Açıklama/İçerik:*\n${post.content}\n`;
-  }
-  if (post.notes) {
-    text += `\n*Notlar:*\n${post.notes}\n`;
-  }
-  if (post.storyLink) {
-    text += `\n*Story Link:* ${post.storyLink}\n`;
-    if (post.storyLinkTitle) {
-      text += `*Link Başlığı:* ${post.storyLinkTitle}\n`;
-    }
-  }
-  if (post.selectedAccounts && post.selectedAccounts.length > 0) {
-    text += `\n*Hesaplar:* ${post.selectedAccounts.join(", ")}\n`;
-  }
-
-  // Önce metin detayını gönder
-  await client.sendMessage(whatsappConfig.targetGroupId, text);
-  console.log("[WhatsApp Bot] Metin detayı gönderildi.");
-
-  // Files
-  let filesToSend = [];
-  if (post.files && post.files.length > 0) {
-    filesToSend = post.files;
-  } else if (post.fileName) {
-    filesToSend = [{ fileName: post.fileName }];
-  }
-
-  if (filesToSend.length > 0) {
-    let sentMediaCount = 0;
-    for (let i = 0; i < filesToSend.length; i++) {
-      const fileInfo = filesToSend[i];
-      const filePath = path.join(__dirname, "uploads", fileInfo.fileName);
-      if (fs.existsSync(filePath)) {
-        console.log(`[WhatsApp Bot] Medya dosyası gönderiliyor: ${fileInfo.fileName}`);
-        const media = MessageMedia.fromFilePath(filePath);
-        await client.sendMessage(whatsappConfig.targetGroupId, media, { sendMediaAsDocument: true });
-        sentMediaCount++;
-      } else {
-        console.log(`[WhatsApp Bot] Dosya uploads klasöründe bulunamadı: ${filePath}`);
-      }
-    }
-    if (sentMediaCount > 0) {
-      console.log(`[WhatsApp Bot] Toplam ${sentMediaCount} adet dosya peşinden gönderildi.`);
-    }
-  }
-}
 
 // Moment.js'i dahil et
 const moment = require("moment");
@@ -604,8 +358,6 @@ const parseNullableInt = (value) => {
 setInterval(() => {
   const posts = readPosts();
   const now = moment();
-  const nowIstanbul = moment().utcOffset(180);
-  const latePostsToNotify = [];
 
   posts.forEach((post) => {
     if (post.status === "yapıldı") {
@@ -664,34 +416,8 @@ setInterval(() => {
       notifiedPosts.set(post.id, sentNotifications);
     }
 
-    const diffMinutesIstanbul = scheduledDateTime.clone().utcOffset(180, true).diff(nowIstanbul, "minutes");
-    if (
-      post.status === "planlandı" &&
-      post.scheduledDate === nowIstanbul.format("YYYY-MM-DD") &&
-      diffMinutesIstanbul < 0 &&
-      (!post.planBatchId || parseInt(post.planSequence, 10) === 1) &&
-      !sentNotifications.has("whatsappAlarm")
-    ) {
-      latePostsToNotify.push({ post, sentNotifications });
-    }
   });
 
-  if (latePostsToNotify.length > 0) {
-    if (whatsappState.status === "connected" && whatsappConfig.targetGroupId) {
-      const text = `🚨 *GECİKEN PAYLAŞIM UYARISI!*\n\nSistemde yayınlanması geciken *${latePostsToNotify.length}* adet paylaşım bulunmaktadır. Lütfen panelden kontrol ederek yayınlayınız.`;
-      client.sendMessage(whatsappConfig.targetGroupId, text)
-        .then(() => {
-          console.log(`WhatsApp toplu gecikme uyarısı gönderildi. Adet: ${latePostsToNotify.length}`);
-          latePostsToNotify.forEach(({ post, sentNotifications }) => {
-            sentNotifications.add("whatsappAlarm");
-            notifiedPosts.set(post.id, sentNotifications);
-          });
-        })
-        .catch((err) => {
-          console.error("WhatsApp toplu gecikme uyarısı gönderilemedi:", err);
-        });
-    }
-  }
 }, 60 * 1000); // Her 1 dakikada bir çalıştır (60 saniye * 1000 ms)
 
 app.get("/", (req, res) => {
@@ -716,128 +442,8 @@ app.get("/api/last-update", (req, res) => {
   res.json({ 
     lastUpdate: lastDataUpdate,
     activeEdits: edits,
-    activeViews: views,
-    whatsapp: {
-      status: whatsappState.status,
-      userInfo: whatsappState.userInfo,
-      qr: whatsappState.qr,
-      targetGroupId: whatsappConfig.targetGroupId
-    }
+    activeViews: views
   });
-});
-
-// ============================================================================
-// WHATSAPP BOT API YÖNETİMİ
-// ============================================================================
-
-app.get("/api/whatsapp/status", isAuthenticated, (req, res) => {
-  res.json({
-    success: true,
-    status: whatsappState.status,
-    userInfo: whatsappState.userInfo,
-    targetGroupId: whatsappConfig.targetGroupId
-  });
-});
-
-app.get("/api/whatsapp/groups", isAuthenticated, async (req, res) => {
-  if (whatsappState.status !== "connected") {
-    return res.status(400).json({ success: false, message: "WhatsApp botu bağlı değil." });
-  }
-  try {
-    const chats = await client.getChats();
-    const groups = chats
-      .filter(chat => chat.isGroup)
-      .map(chat => ({
-        id: chat.id._serialized,
-        name: chat.name || chat.id._serialized
-      }));
-    res.json({ success: true, groups });
-  } catch (err) {
-    console.log("WhatsApp grupları otomatik listelenemedi (tarayıcı senkronizasyonu bekleniyor veya uyumsuzluk var):", err.message || err);
-    res.status(500).json({ success: false, message: "Gruplar listelenirken hata oluştu." });
-  }
-});
-
-app.get("/api/whatsapp/latest-detected-group", isAuthenticated, (req, res) => {
-  res.json({ success: true, groupId: latestDetectedGroupId });
-});
-
-app.post("/api/whatsapp/disconnect", isAuthenticated, async (req, res) => {
-  if (req.cookies.auth_token !== "kut") {
-    return res.status(403).json({ success: false, message: "Yetkisiz işlem." });
-  }
-  res.json({ success: true, message: "Bağlantı kesiliyor ve oturum sıfırlanıyor..." });
-  recreateWhatsappClient(true).catch(err => console.error("Disconnect hatası:", err));
-});
-
-app.post("/api/whatsapp/reconnect", isAuthenticated, async (req, res) => {
-  if (req.cookies.auth_token !== "kut") {
-    return res.status(403).json({ success: false, message: "Yetkisiz işlem." });
-  }
-  res.json({ success: true, message: "WhatsApp botu yeniden başlatılıyor..." });
-  recreateWhatsappClient(false).catch(err => console.error("Reconnect hatası:", err));
-});
-
-app.post("/api/whatsapp/config", isAuthenticated, (req, res) => {
-  const { targetGroupId } = req.body;
-  whatsappConfig.targetGroupId = targetGroupId || "";
-  saveWhatsappConfig();
-  res.json({ success: true, message: "Hedef grup kaydedildi." });
-});
-
-app.post("/api/posts/:id/whatsapp-share", isAuthenticated, async (req, res) => {
-  console.log(`[HTTP POST] /api/posts/${req.params.id}/whatsapp-share çağrıldı`);
-  try {
-    const posts = readPosts();
-    const post = posts.find(p => p.id == req.params.id);
-    if (!post) {
-      return res.status(404).json({ success: false, message: "Paylaşım bulunamadı." });
-    }
-    await sendPostToWhatsappBot(post);
-    res.json({ success: true, message: "Paylaşım WhatsApp grubuna başarıyla gönderildi!" });
-  } catch (err) {
-    console.error("WhatsApp paylaşım hatası:", err);
-    res.status(500).json({ success: false, message: err.message || "WhatsApp ile paylaşılamadı." });
-  }
-});
-
-app.post("/api/whatsapp/share-late", isAuthenticated, async (req, res) => {
-  try {
-    const { latePostIds } = req.body;
-    if (!latePostIds || latePostIds.length === 0) {
-      return res.status(400).json({ success: false, message: "Geciken paylaşım listesi boş." });
-    }
-    if (whatsappState.status !== "connected") {
-      return res.status(400).json({ success: false, message: "WhatsApp botu bağlı değil." });
-    }
-    if (!whatsappConfig.targetGroupId) {
-      return res.status(400).json({ success: false, message: "Hedef WhatsApp grubu seçilmemiş." });
-    }
-
-    const posts = readPosts();
-    const latePosts = posts.filter(p => latePostIds.includes(p.id));
-
-    let text = `🚨 *GECİKEN SOSYAL MEDYA PAYLAŞIMLARI*\n\n`;
-    text += `Bugün planlanan ve saati geçen *${latePosts.length}* adet paylaşım henüz yayınlanmadı:\n\n`;
-
-    latePosts.forEach((post, index) => {
-      text += `${index + 1}) *${post.title || "Başlıksız"}*\n`;
-      text += `⏰ *Saat:* ${post.scheduledTime}\n`;
-      const accounts = post.selectedAccounts && post.selectedAccounts.length > 0 
-        ? post.selectedAccounts.join(", ") 
-        : "-";
-      text += `👤 *Mecralar:* ${accounts}\n`;
-      text += `\n`;
-    });
-
-    text += `Lütfen kontrol edip paylaşımları tamamlayınız.`;
-
-    await client.sendMessage(whatsappConfig.targetGroupId, text);
-    res.json({ success: true, message: "Gecikme uyarısı WhatsApp grubuna başarıyla gönderildi!" });
-  } catch (err) {
-    console.error("WhatsApp toplu gecikme paylaşım hatası:", err);
-    res.status(500).json({ success: false, message: err.message || "WhatsApp ile paylaşılamadı." });
-  }
 });
 
 // Post düzenleme durumunu güncelle
@@ -1608,6 +1214,19 @@ app.put(
 );
 
 // Hesap tamamlama durumunu güncelle
+// Eski hesap adlarını (posts.json değiştirilmeden) yeni adlarla eşler: "Özdilek AVM-Instagram" -> "ÖzdilekPark-Instagram"
+const ACCOUNT_ALIASES = { "Özdilek AVM": "ÖzdilekPark" };
+function normalizeAccountKey(acc) {
+  let key = String(acc)
+    .replace("Özdilek Manisa Turgutlu", "ÖzdilekPark Manisa Turgutlu")
+    .replace("Özdilek Uşak", "ÖzdilekPark Uşak")
+    .replace("ÖzdilekPark M Geçit (Özdilek Geçit AVM)", "ÖzdilekPark Bursa Geçit");
+  const i = key.lastIndexOf("-");
+  const name = i < 0 ? key : key.slice(0, i);
+  if (ACCOUNT_ALIASES[name]) key = ACCOUNT_ALIASES[name] + (i < 0 ? "" : key.slice(i));
+  return key;
+}
+
 app.put("/api/posts/:id/complete", (req, res) => {
   try {
     const { id } = req.params;
@@ -1627,16 +1246,17 @@ app.put("/api/posts/:id/complete", (req, res) => {
       posts[postIndex].completedAccounts = [];
     }
 
+    const wanted = normalizeAccountKey(accountKey);
     if (completed) {
-      // Ekle (eğer yoksa)
-      if (!posts[postIndex].completedAccounts.includes(accountKey)) {
+      // Ekle (eğer eski ya da yeni adıyla zaten yoksa)
+      if (!posts[postIndex].completedAccounts.some((acc) => normalizeAccountKey(acc) === wanted)) {
         posts[postIndex].completedAccounts.push(accountKey);
       }
     } else {
-      // Çıkar
+      // Çıkar (eski adla kaydedilmiş olsa bile)
       posts[postIndex].completedAccounts = posts[
         postIndex
-      ].completedAccounts.filter((acc) => acc !== accountKey);
+      ].completedAccounts.filter((acc) => normalizeAccountKey(acc) !== wanted);
     }
 
     if (writePosts(posts)) {
@@ -1870,6 +1490,7 @@ app.get("/api/download-all/:postId", (req, res) => {
     });
   }
 });
+
 
 // Verileri JSON olarak dışa aktar
 app.get("/api/export", (req, res) => {

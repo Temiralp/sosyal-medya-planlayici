@@ -2439,7 +2439,8 @@ tr:hover {
 }
 
 .post-card.expanded .post-card-accordion-content {
-  max-height: 2000px;
+  max-height: none;
+  overflow: visible;
 }
 
 .post-card-content {
@@ -4532,21 +4533,7 @@ tr:hover {
   box-shadow: 0 2px 4px rgba(243, 156, 18, 0.3);
 }
 
-/* ============================================================================
-   WHATSAPP PAYLAŞIM VE ALARM STİLLERİ
-   ============================================================================ */
-
-.btn-success.whatsapp-btn {
-  background-color: #25d366 !important;
-  border-color: #25d366 !important;
-  color: white !important;
-}
-
-.btn-success.whatsapp-btn:hover {
-  background-color: #128c7e !important;
-  border-color: #128c7e !important;
-}
-
+/* Geciken paylaşım uyarı grubu */
 .late-warning-container {
   position: fixed;
   bottom: 30px;
@@ -4564,73 +4551,107 @@ tr:hover {
   right: auto !important;
 }
 
-.late-warning-whatsapp-btn {
-  background-color: #25d366;
-  color: white;
-  padding: 10px 18px;
-  border-radius: 30px;
-  box-shadow: 0 4px 15px rgba(37, 211, 102, 0.4);
+/* ============================================================================
+   ÜST BAŞLIK (başlık + buton satırı)
+   ============================================================================ */
+.top-header {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-weight: bold;
-  font-size: 0.85rem;
-  transition: all 0.3s ease;
+}
+
+.top-header-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 768px) {
+  .top-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .top-header h1 {
+    font-size: 1.1rem;
+    line-height: 1.35;
+    margin: 0;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .top-header-actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .top-header-actions > a,
+  .top-header-actions > button,
+  .top-header-actions > .late-warning-toggle {
+    height: 34px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+
+  .top-header-actions > #darkModeToggle {
+    width: 34px !important;
+    padding: 0 !important;
+  }
+}
+
+/* ============================================================================
+   KOPYALAMA + MOBİL PERFORMANS (v2.0.4)
+   ============================================================================ */
+.post-content-value,
+.post-summary-content,
+.post-file-name {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.copy-content-btn {
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 1;
+  min-height: 30px;
+  -webkit-user-select: none;
   user-select: none;
-  border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
-.late-warning-whatsapp-btn:hover {
-  background-color: #128c7e;
-  transform: scale(1.05);
-  box-shadow: 0 6px 20px rgba(37, 211, 102, 0.6);
+.post-content-value:has(> .copy-content-btn) {
+  padding-top: 40px;
 }
 
-.late-warning-whatsapp-icon {
-  font-size: 1.1rem;
-}
+@media (max-width: 768px), (hover: none) {
+  /* Mobilde pahalı efektleri kapat: kaydırma ve dokunma akıcı olsun */
+  .post-card,
+  .post-card:hover,
+  .post-file-item,
+  .post-file-item:hover,
+  .card {
+    box-shadow: 0 1px 2px var(--shadow-color) !important;
+    transform: none !important;
+  }
 
-.late-warning-whatsapp-text {
-  font-size: 0.8rem;
-}
+  .post-card,
+  .post-file-item,
+  .copy-content-btn,
+  .post-card-grid-item {
+    transition: none !important;
+  }
 
-/* WhatsApp Panel Stilleri */
-.whatsapp-status-badge {
-  font-size: 0.8rem;
-  font-weight: 700;
-  padding: 4px 10px;
-  border-radius: 20px;
-  text-transform: uppercase;
-}
-
-.whatsapp-status-badge.state-disconnected {
-  background-color: #e74c3c;
-  color: white;
-}
-
-.whatsapp-status-badge.state-connecting {
-  background-color: #f39c12;
-  color: white;
-  animation: whatsappPulse 1.5s infinite ease-in-out;
-}
-
-.whatsapp-status-badge.state-connected {
-  background-color: #27ae60;
-  color: white;
-}
-
-.whatsapp-panel-card {
-  border-left: 5px solid #25d366 !important;
-  transition: all 0.3s ease;
-}
-
-.whatsapp-panel-header {
-  user-select: none;
-}
-
-@keyframes whatsappPulse {
-  0% { opacity: 0.6; }
-  50% { opacity: 1; }
-  100% { opacity: 0.6; }
+  .message-container,
+  .holding-modal,
+  .modal,
+  [class*="modal"] {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
