@@ -230,8 +230,22 @@
     now = now || ist();
     if (p.status !== "planlandı") return false;
     if (p.scheduledDate !== now.date) return false;
-    // Günlük planlardaki her günün paylaşımı kendi gününde uyarır (önceden sadece 1. gün uyarıyordu)
+    // Günlük planlarda gecikme uyarısı sadece 1. gün verilir, 2. günden sonrası için verilmez.
+    if (!isFirstPlanDay(p)) return false;
     return (p.scheduledTime || "") < now.time;
+  }
+
+  // Planlı (günlük/seri) paylaşımda bu kayıt planın 1. günü mü?
+  // planSequence varsa ona bakılır; yoksa planın en erken tarihi 1. gün sayılır.
+  function isFirstPlanDay(p) {
+    if (!p.planBatchId) return true;
+    const seq = parseInt(p.planSequence, 10);
+    if (!isNaN(seq)) return seq <= 1;
+    let first = p.scheduledDate || "";
+    (S.posts || []).forEach((x) => {
+      if (x.planBatchId === p.planBatchId && x.scheduledDate && x.scheduledDate < first) first = x.scheduledDate;
+    });
+    return (p.scheduledDate || "") <= first;
   }
 
   function fileIsImage(f) {

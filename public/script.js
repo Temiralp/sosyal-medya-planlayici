@@ -4755,6 +4755,19 @@ function stopAlarmLoop() {
   }
 }
 
+// Planlı (günlük/seri) paylaşımda bu kayıt planın 1. günü mü?
+// planSequence varsa ona bakılır; yoksa planın en erken tarihi 1. gün sayılır.
+function isFirstPlanDayPost(post, posts) {
+  if (!post.planBatchId) return true;
+  const seq = parseInt(post.planSequence, 10);
+  if (!isNaN(seq)) return seq <= 1;
+  let first = post.scheduledDate || "";
+  (posts || []).forEach((p) => {
+    if (p.planBatchId === post.planBatchId && p.scheduledDate && p.scheduledDate < first) first = p.scheduledDate;
+  });
+  return (post.scheduledDate || "") <= first;
+}
+
 async function checkLatePosts() {
   const isEnabled = localStorage.getItem("lateWarningEnabled") === "true";
   const floatingBtn = document.getElementById("lateWarningFloatingBtn");
@@ -4795,8 +4808,8 @@ async function checkLatePosts() {
         
         // Sadece bugünün paylaşımları için kontrol et
         if (post.scheduledDate === currentDateStr) {
-          // Günlük planlardaki her günün paylaşımı da kendi gününde uyarı verir
-          // (önceden sadece 1. gün uyarıyordu; 2. gün ve sonrası hiç uyarmıyordu).
+          // Günlük planlarda gecikme uyarısı sadece 1. gün verilir, 2. günden sonrası için verilmez.
+          if (!isFirstPlanDayPost(post, posts)) return false;
           return post.scheduledTime < currentTimeStr;
         }
         return false;
