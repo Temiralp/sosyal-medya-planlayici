@@ -3881,8 +3881,15 @@ function updatePostInList(updatedPost) {
 
   let stillMatches = true;
 
-  if (activeStatusFilter && updatedPost.status !== activeStatusFilter) {
-    stillMatches = false;
+  if (activeStatusFilter) {
+    // "Yapılıyor" ayrı bir bölüm değil, "Planlandı" ile birlikte listelenir
+    const allowedStatuses = activeStatusFilter.split(",");
+    if (allowedStatuses.includes("planlandı") && !allowedStatuses.includes("yapılıyor")) {
+      allowedStatuses.push("yapılıyor");
+    }
+    if (!allowedStatuses.includes(updatedPost.status)) {
+      stillMatches = false;
+    }
   }
   if (activeContentTypeFilter && updatedPost.contentType !== activeContentTypeFilter) {
     stillMatches = false;

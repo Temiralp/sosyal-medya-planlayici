@@ -41,6 +41,11 @@
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
     mute: '<path d="M11 5 6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6"/>',
+    ban: '<circle cx="12" cy="12" r="9"/><path d="m5.7 5.7 12.6 12.6"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/>',
+    dots: '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
   };
   const svg = (name, extra = "") =>
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${ICON[name] || ""}</svg>`;
@@ -62,12 +67,16 @@
   };
   const PLATFORM_ORDER = Object.keys(PLATFORMS);
 
+  // "iptal" değeri eski arayüzle (script.js) aynıdır; iki sürüm aynı veriyi okur.
   const STATUS = {
-    "planlandı": { label: "Planlandı", cls: "s-planned", tl: "" },
-    "yapılıyor": { label: "Yapılıyor", cls: "s-doing", tl: "" },
-    "yapıldı": { label: "Yapıldı", cls: "s-done", tl: "done" },
-    "beklemede": { label: "Beklemede", cls: "s-hold", tl: "hold" },
+    "planlandı": { label: "Planlandı", cls: "s-planned", tl: "", icon: "clock" },
+    "yapılıyor": { label: "Yapılıyor", cls: "s-doing", tl: "doing", icon: "play" },
+    "yapıldı": { label: "Yapıldı", cls: "s-done", tl: "done", icon: "done" },
+    "beklemede": { label: "Beklemede", cls: "s-hold", tl: "hold", icon: "pause" },
+    "iptal": { label: "İptal edildi", cls: "s-cancel", tl: "cancel", icon: "ban" },
   };
+  const CANCEL = "iptal";
+  const isCancelled = (p) => p && p.status === CANCEL;
   const TYPES = { post: "Post", story: "Story", combined: "Post + Story" };
 
   const AI_NOTE =
@@ -132,10 +141,12 @@
     loaded: false,
     posts: [],
     byId: new Map(),
+    byDay: new Map(), // "YYYY-MM-DD" -> [post] (saate göre sıralı)
+    batchFirst: new Map(), // planBatchId -> ilk tarih
     cfg: null,
     view: "overview",
     f: { range: "today", date: "", type: "all", status: "all", mode: "all", q: "" },
-    limit: 40,
+    limit: 50,
     filtersOpen: false,
     edits: {},
     views: {},
@@ -217,6 +228,9 @@
     if (!Array.isArray(p.files)) {
       p.files = p.fileName ? [{ fileName: p.fileName, originalName: p.originalName || p.fileName, mimetype: p.mimetype || "", size: 0 }] : [];
     }
+    // Çok veride hızlı filtre/sıralama için önceden hesaplanan alanlar (sunucuya gönderilmez)
+    Object.defineProperty(p, "_k", { value: (p.scheduledDate || "") + " " + (p.scheduledTime || ""), writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(p, "_hay", { value: trLower([p.title, p.content, p.notes, p.storyLinkTitle, p.storyLink, p.selectedAccounts.join(" ")].join(" ")), writable: true, configurable: true, enumerable: false });
     return p;
   }
   function splitKey(key) {
@@ -241,10 +255,7 @@
     if (!p.planBatchId) return true;
     const seq = parseInt(p.planSequence, 10);
     if (!isNaN(seq)) return seq <= 1;
-    let first = p.scheduledDate || "";
-    (S.posts || []).forEach((x) => {
-      if (x.planBatchId === p.planBatchId && x.scheduledDate && x.scheduledDate < first) first = x.scheduledDate;
-    });
+    const first = S.batchFirst.get(p.planBatchId) || p.scheduledDate || "";
     return (p.scheduledDate || "") <= first;
   }
 
@@ -303,34 +314,67 @@
   const jsonOpts = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 
   let lastPostsSig = "";
+  let loading = null, queued = null;
   async function loadPosts(skipIfUnchanged) {
-    try {
-      const data = await api("/api/posts");
-      if (!Array.isArray(data)) throw new Error("Beklenmeyen yanıt");
-      // Anlık senkron/yoklamada veri değişmediyse ekranı baştan çizme (mobilde takılmayı azaltır)
-      const sig = JSON.stringify(data);
-      if (skipIfUnchanged === true && S.loaded && sig === lastPostsSig) return;
-      lastPostsSig = sig;
-      S.posts = data.map(normalizePost);
-      S.byId = new Map(S.posts.map((p) => [String(p.id), p]));
-      S.loaded = true;
-      computeLate();
-      renderView();
-      renderNav();
-      if (S.drawer && S.drawer.kind === "detail") renderDetail(true);
-    } catch (e) {
-      console.error(e);
-      toast("Paylaşımlar yüklenemedi: " + e.message, "error");
+    // Aynı anda gelen yenileme isteklerini birleştir; süren istek varsa bittikten sonra bir kez daha çek
+    if (loading) {
+      if (!queued) queued = loading.then(() => { queued = null; return loadPosts(skipIfUnchanged); });
+      return queued;
     }
+    loading = (async () => {
+      try {
+        const r = await fetch("/api/posts", { credentials: "same-origin", cache: "no-cache" });
+        if (r.status === 401) { location.href = "/login.html"; return; }
+        if (!r.ok) throw new Error(`Sunucu hatası (${r.status})`);
+        // Ham metni karşılaştır: veri değişmediyse JSON çözme ve ekranı yeniden çizme yapılmaz
+        const text = await r.text();
+        if (skipIfUnchanged === true && S.loaded && text === lastPostsSig) return;
+        const data = JSON.parse(text);
+        if (!Array.isArray(data)) throw new Error("Beklenmeyen yanıt");
+        lastPostsSig = text;
+        S.posts = data.map(normalizePost);
+        reindex();
+        S.loaded = true;
+        computeLate();
+        renderView();
+        renderNav();
+        if (S.drawer && S.drawer.kind === "detail") renderDetail(true);
+      } catch (e) {
+        console.error(e);
+        toast("Paylaşımlar yüklenemedi: " + e.message, "error");
+      } finally {
+        loading = null;
+      }
+    })();
+    return loading;
   }
-  const reloadPosts = debounce(() => loadPosts(true), 250);
+  const reloadPosts = debounce(() => loadPosts(true), 300);
+
+  // Tek geçişte tüm indeksleri kur (gün, seri, id). Ekranlar bu indeksleri kullanır.
+  function reindex() {
+    const byId = new Map(), byDay = new Map(), batchFirst = new Map();
+    for (const p of S.posts) {
+      byId.set(String(p.id), p);
+      const d = p.scheduledDate || "";
+      let arr = byDay.get(d);
+      if (!arr) byDay.set(d, (arr = []));
+      arr.push(p);
+      if (p.planBatchId && d) {
+        const f = batchFirst.get(p.planBatchId);
+        if (!f || d < f) batchFirst.set(p.planBatchId, d);
+      }
+    }
+    byDay.forEach((arr) => arr.sort((a, b) => (a.scheduledTime || "").localeCompare(b.scheduledTime || "")));
+    S.byId = byId; S.byDay = byDay; S.batchFirst = batchFirst;
+  }
+  const postsOn = (d) => S.byDay.get(d) || [];
 
   function upsertPost(p) {
     if (!p) return;
     normalizePost(p);
     const i = S.posts.findIndex((x) => String(x.id) === String(p.id));
     if (i >= 0) S.posts[i] = p; else S.posts.unshift(p);
-    S.byId.set(String(p.id), p);
+    reindex();
     computeLate();
     renderView();
     renderNav();
@@ -424,6 +468,10 @@
       return `<img src="/uploads/${encodeURIComponent(f.fileName)}" alt="" loading="lazy" decoding="async" />`;
     return fileIsVideo(f) ? "🎬" : "🖼️";
   }
+  function rowState(p, late) {
+    if (late) return "st-late";
+    return "st-" + ((STATUS[p.status] || {}).cls || "s-planned").slice(2);
+  }
 
   function postRow(p, now) {
     const late = isLate(p, now);
@@ -432,15 +480,15 @@
     const pct = total ? Math.round((done / total) * 100) : 0;
     const names = uniq(p.selectedAccounts.map((k) => splitKey(k).name));
     const plats = uniq(p.selectedAccounts.map((k) => splitKey(k).platform)).sort((a, b) => PLATFORM_ORDER.indexOf(a) - PLATFORM_ORDER.indexOf(b));
-    return `<article class="post-row${late ? " is-late" : ""}" data-open="${esc(p.id)}" id="row-${esc(p.id)}" tabindex="0">
+    return `<article class="post-row ${rowState(p, late)}${late ? " is-late" : ""}" data-open="${esc(p.id)}" id="row-${esc(p.id)}" tabindex="0">
       <div class="pr-time"><b>${esc(p.scheduledTime || "--:--")}</b><span>${esc(relDay(p.scheduledDate))}</span></div>
       <div class="pr-thumb">${thumb(p)}</div>
       <div class="pr-main">
         <div class="pr-title">${esc(p.title || "Başlıksız")}</div>
-        <div class="pr-meta">${typeTag(p)}${planTag(p)}<span class="muted">${names.length} hesap</span>${plats.map(platIcon).join("")}${p.files.length ? `<span class="muted">· ${p.files.length} dosya</span>` : ""}${lockTag(p)}</div>
-        <div class="progress" title="${done}/${total} hesap tamamlandı"><i style="width:${pct}%"></i></div>
+        <div class="pr-meta">${typeTag(p)}${planTag(p)}<span class="plats">${plats.map(platIcon).join("")}</span><span class="muted">${names.length} hesap${p.files.length ? ` · ${p.files.length} dosya` : ""}</span>${lockTag(p)}</div>
+        ${isCancelled(p) ? "" : `<div class="progress" title="${done}/${total} hesap tamamlandı"><i style="width:${pct}%"></i></div>`}
       </div>
-      <div class="pr-side">${statusPill(p, late)}<span class="pr-count">${done}/${total}</span></div>
+      <div class="pr-side">${statusPill(p, late)}${isCancelled(p) ? "" : `<span class="pr-count">${done}/${total}</span>`}</div>
     </article>`;
   }
 
@@ -460,7 +508,7 @@
 
   function renderNav() {
     const today = ist().date;
-    const todayCount = S.posts.filter((p) => p.scheduledDate === today).length;
+    const todayCount = postsOn(today).filter((p) => !isCancelled(p)).length;
     const items = VIEWS.map((v) => {
       let count = "";
       if (v.key === "posts" && todayCount) count = `<span class="count" title="Bugün">${todayCount}</span>`;
@@ -475,8 +523,8 @@
     const bn = $("#bnLate");
     bn.hidden = !S.late.length;
     bn.textContent = S.late.length;
-    const themeIco = $(".ico-theme");
-    if (themeIco) themeIco.innerHTML = document.documentElement.dataset.theme === "dark" ? ICON.sun : ICON.moon;
+    const dark = document.documentElement.dataset.theme === "dark";
+    $$(".ico-theme").forEach((i) => { i.innerHTML = dark ? ICON.sun : ICON.moon; });
   }
 
   function setView(v, opts) {
@@ -510,25 +558,33 @@
     const now = ist();
     const today = now.date;
     const weekEnd = addDays(today, 6);
-    const todays = S.posts.filter((p) => p.scheduledDate === today).sort((a, b) => (a.scheduledTime || "").localeCompare(b.scheduledTime || ""));
-    const week = S.posts.filter((p) => p.scheduledDate >= today && p.scheduledDate <= weekEnd);
+    const todaysAll = postsOn(today);
+    const todays = todaysAll.filter((p) => !isCancelled(p));
+    const cancelledToday = todaysAll.length - todays.length;
+    // 7 günlük pencere: gün indeksinden okunur (tüm listeyi taramaz)
+    const week = [];
+    for (let d = today; d <= weekEnd; d = addDays(d, 1)) postsOn(d).forEach((p) => { if (!isCancelled(p)) week.push(p); });
     let tShares = 0, tDone = 0;
     todays.forEach((p) => { tShares += p.selectedAccounts.length; tDone += doneCount(p); });
     const todayDonePosts = todays.filter((p) => p.status === "yapıldı").length;
-    const upcoming = S.posts
-      .filter((p) => p.scheduledDate > today)
-      .sort((a, b) => (a.scheduledDate + a.scheduledTime).localeCompare(b.scheduledDate + b.scheduledTime))
-      .slice(0, 6);
+    // Yaklaşan: yarından itibaren ilk 6 (iptaller hariç); gün anahtarları sıralı gezilir
+    const upcoming = [];
+    const days = Array.from(S.byDay.keys()).filter((d) => d > today).sort();
+    for (const d of days) {
+      for (const p of postsOn(d)) { if (!isCancelled(p)) upcoming.push(p); if (upcoming.length >= 6) break; }
+      if (upcoming.length >= 6) break;
+    }
 
     const hour = Number(now.time.slice(0, 2));
     const greet = hour < 6 ? "İyi geceler" : hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
+    const pctToday = tShares ? Math.round((tDone / tShares) * 100) : 0;
 
-    // Zaman çizelgesi
+    // Zaman çizelgesi (iptaller de görünür ama soluk)
     let tl = "";
     let nowPlaced = false;
-    todays.forEach((p) => {
+    todaysAll.forEach((p) => {
       if (!nowPlaced && (p.scheduledTime || "") > now.time) {
-        tl += `<div class="tl-now">ŞİMDİ ${esc(now.time)}</div>`;
+        tl += `<div class="tl-now"><span>Şimdi ${esc(now.time)}</span></div>`;
         nowPlaced = true;
       }
       const late = isLate(p, now);
@@ -540,7 +596,7 @@
         ${statusPill(p, late)}
       </div>`;
     });
-    if (todays.length && !nowPlaced) tl += `<div class="tl-now">ŞİMDİ ${esc(now.time)}</div>`;
+    if (todaysAll.length && !nowPlaced) tl += `<div class="tl-now"><span>Şimdi ${esc(now.time)}</span></div>`;
 
     // Platform dağılımı (bu hafta)
     const platCount = {};
@@ -553,19 +609,19 @@
 
     el.innerHTML = `
       <div class="hello">
-        <div><h2>${greet}${S.me ? ", " + esc(S.me) : ""} 👋</h2><p>${esc(fmtDate(today))} · İstanbul saati ${esc(now.time)}</p></div>
-        <button class="btn btn-primary" data-action="compose">${svg("plus")} Yeni paylaşım</button>
+        <div class="hello-text"><h2>${greet}${S.me ? ", " + esc(S.me) : ""} 👋</h2><p>${esc(fmtDate(today))} · İstanbul ${esc(now.time)}</p></div>
+        <div class="hello-ring" style="--p:${pctToday}" title="Bugünkü hesap paylaşımlarının %${pctToday} kadarı tamamlandı"><b>%${pctToday}</b><span>bugün</span></div>
       </div>
       <div class="kpis">
-        <button class="card kpi k-accent" data-goto="today"><div class="kpi-top">Bugün<span class="kpi-ico">${svg("cal")}</span></div><b>${todays.length}</b><small>${todayDonePosts} tamamlandı</small></button>
-        <button class="card kpi k-danger ${S.late.length ? "has" : ""}" data-goto="late"><div class="kpi-top">Geciken<span class="kpi-ico">${svg("alert")}</span></div><b>${S.late.length}</b><small>${S.late.length ? "Hemen kontrol et" : "Her şey yolunda"}</small></button>
-        <button class="card kpi k-ok" data-goto="today"><div class="kpi-top">Bugünkü hesap paylaşımı<span class="kpi-ico">${svg("done")}</span></div><b>${tDone}<span class="muted" style="font-size:16px">/${tShares}</span></b><small>${tShares ? Math.round((tDone / tShares) * 100) : 0}% tamamlandı</small></button>
-        <button class="card kpi k-info" data-goto="week"><div class="kpi-top">Önümüzdeki 7 gün<span class="kpi-ico">${svg("layers")}</span></div><b>${week.length}</b><small>${week.reduce((s, p) => s + p.selectedAccounts.length, 0)} hesap paylaşımı</small></button>
+        <button class="kpi k-accent" data-goto="today"><span class="kpi-ico">${svg("cal")}</span><span class="kpi-txt"><small>Bugün</small><b>${todays.length}</b><em>${todayDonePosts} tamamlandı</em></span></button>
+        <button class="kpi k-danger ${S.late.length ? "has" : ""}" data-goto="late"><span class="kpi-ico">${svg("alert")}</span><span class="kpi-txt"><small>Geciken</small><b>${S.late.length}</b><em>${S.late.length ? "Hemen kontrol et" : "Her şey yolunda"}</em></span></button>
+        <button class="kpi k-ok" data-goto="today"><span class="kpi-ico">${svg("done")}</span><span class="kpi-txt"><small>Hesap paylaşımı</small><b>${tDone}<i>/${tShares}</i></b><em>bugün yapılan</em></span></button>
+        <button class="kpi k-info" data-goto="week"><span class="kpi-ico">${svg("layers")}</span><span class="kpi-txt"><small>Önümüzdeki 7 gün</small><b>${week.length}</b><em>${week.reduce((s, p) => s + p.selectedAccounts.length, 0)} hesap paylaşımı</em></span></button>
       </div>
       <div class="grid overview-grid">
         <div class="card">
-          <div class="card-head"><h2>Bugünün akışı</h2><button class="btn btn-ghost btn-sm" data-goto="today">Tümünü gör ${svg("chevR")}</button></div>
-          ${todays.length ? `<div class="timeline">${tl}</div>` : emptyState("Bugün planlı paylaşım yok", "Yeni bir paylaşım planlayarak başlayabilirsin.", true)}
+          <div class="card-head"><h2>Bugünün akışı${cancelledToday ? ` <span class="muted" style="font-weight:500;font-size:13px">· ${cancelledToday} iptal</span>` : ""}</h2><button class="btn btn-ghost btn-sm" data-goto="today">Tümü ${svg("chevR")}</button></div>
+          ${todaysAll.length ? `<div class="timeline">${tl}</div>` : emptyState("Bugün planlı paylaşım yok", "Yeni bir paylaşım planlayarak başlayabilirsin.", true)}
         </div>
         <div class="stack">
           <div class="card">
@@ -574,11 +630,12 @@
               <div class="mini-item" data-open="${esc(p.id)}">
                 <div class="mini-date"><b>${dUTC(p.scheduledDate).getUTCDate()}</b><span>${esc(fmtDate(p.scheduledDate, { month: "short" }))}</span></div>
                 <div class="tl-main"><b>${esc(p.title || "Başlıksız")}</b><span>${esc(p.scheduledTime)} · ${esc(TYPES[p.contentType] || "")} · ${uniq(p.selectedAccounts.map((k) => splitKey(k).name)).length} hesap</span></div>
-              </div>`).join("")}</div>` : `<p class="muted" style="padding:0 20px 16px;margin:0">Yaklaşan paylaşım yok.</p>`}
+                ${svg("chevR", 'class="mini-chev"')}
+              </div>`).join("")}</div>` : `<p class="muted card-empty">Yaklaşan paylaşım yok.</p>`}
           </div>
           <div class="card">
             <div class="card-head"><h3>Bu hafta platformlar</h3></div>
-            ${bars ? `<div class="bars">${bars}</div>` : `<p class="muted" style="padding:0 20px 16px;margin:0">Bu hafta için planlı paylaşım yok.</p>`}
+            ${bars ? `<div class="bars">${bars}</div>` : `<p class="muted card-empty">Bu hafta için planlı paylaşım yok.</p>`}
           </div>
           <div class="card only-desktop">
             <div class="card-head"><h3>Hızlı işlemler</h3></div>
@@ -594,42 +651,89 @@
   // ---------------------------------------------------------------------------
   // Paylaşımlar
   // ---------------------------------------------------------------------------
+  // Tek geçişte filtreler + durum sayaçları. Arama metni ve sıralama anahtarı önceden hesaplı (_hay, _k).
   function filteredPosts() {
     const now = ist();
     const t = now.date;
     const f = S.f;
     const q = trLower(f.q.trim());
-    const list = S.posts.filter((p) => {
+    const tomorrow = addDays(t, 1), week = addDays(t, 6);
+    const counts = { all: 0, "planlandı": 0, "yapıldı": 0, "beklemede": 0, iptal: 0, late: 0 };
+    const list = [];
+    for (const p of S.posts) {
       const d = p.scheduledDate || "";
       switch (f.range) {
-        case "today": if (d !== t) return false; break;
-        case "tomorrow": if (d !== addDays(t, 1)) return false; break;
-        case "week": if (d < t || d > addDays(t, 6)) return false; break;
-        case "upcoming": if (d < t) return false; break;
-        case "past": if (d >= t) return false; break;
-        case "date": if (f.date && d !== f.date) return false; break;
+        case "today": if (d !== t) continue; break;
+        case "tomorrow": if (d !== tomorrow) continue; break;
+        case "week": if (d < t || d > week) continue; break;
+        case "upcoming": if (d < t) continue; break;
+        case "past": if (d >= t) continue; break;
+        case "date": if (f.date && d !== f.date) continue; break;
       }
-      if (f.type !== "all" && (p.contentType || "post") !== f.type) return false;
-      if (f.status === "late") { if (!isLate(p, now)) return false; }
-      else if (f.status === "planlandı") { if (p.status !== "planlandı" && p.status !== "yapılıyor") return false; }
-      else if (f.status !== "all" && p.status !== f.status) return false;
+      if (f.type !== "all" && (p.contentType || "post") !== f.type) continue;
       if (f.mode !== "all") {
         const daily = modeOf(p) === "daily";
-        if (f.mode === "daily" ? !daily : daily) return false;
+        if (f.mode === "daily" ? !daily : daily) continue;
       }
-      if (q) {
-        const hay = trLower([p.title, p.content, p.notes, p.storyLinkTitle, p.storyLink, p.selectedAccounts.join(" ")].join(" "));
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+      if (q && !p._hay.includes(q)) continue;
+      // Sayaçlar (durum filtresinden bağımsız)
+      const late = isLate(p, now);
+      const sk = p.status === "yapılıyor" ? "planlandı" : p.status;
+      counts.all++;
+      if (sk in counts) counts[sk]++;
+      if (late) counts.late++;
+      // Durum filtresi. "Tüm durumlar" iptalleri de gösterir; iptaller soluk görünür.
+      if (f.status === "late") { if (!late) continue; }
+      else if (f.status === "active") { if (isCancelled(p)) continue; }
+      else if (f.status === "planlandı") { if (sk !== "planlandı") continue; }
+      else if (f.status !== "all" && p.status !== f.status) continue;
+      list.push(p);
+    }
     const asc = !(f.range === "past" || f.range === "all");
-    list.sort((a, b) => {
-      const ka = (a.scheduledDate || "") + (a.scheduledTime || "");
-      const kb = (b.scheduledDate || "") + (b.scheduledTime || "");
-      return asc ? ka.localeCompare(kb) : kb.localeCompare(ka);
-    });
+    list.sort(asc ? (a, b) => (a._k < b._k ? -1 : a._k > b._k ? 1 : 0) : (a, b) => (a._k > b._k ? -1 : a._k < b._k ? 1 : 0));
+    list.counts = counts;
     return list;
+  }
+
+  const CHUNK = 50;
+  let listObserver = null;
+  let listState = null; // { list, shown, lastDay, showSep, now }
+
+  function rowsHtml(from, to) {
+    const st = listState;
+    let html = "";
+    for (let i = from; i < to && i < st.list.length; i++) {
+      const p = st.list[i];
+      if (st.showSep && p.scheduledDate !== st.lastDay) {
+        st.lastDay = p.scheduledDate;
+        html += `<div class="day-sep">${esc(dayLabel(st.lastDay))}</div>`;
+      }
+      html += postRow(p, st.now);
+    }
+    st.shown = Math.min(to, st.list.length);
+    return html;
+  }
+
+  function appendMore() {
+    if (!listState || listState.shown >= listState.list.length) return;
+    const box = $("#postList");
+    if (!box) return;
+    box.insertAdjacentHTML("beforeend", rowsHtml(listState.shown, listState.shown + CHUNK));
+    S.limit = listState.shown;
+    updateMoreBtn();
+    // Ekran hâlâ dolmadıysa (büyük ekran) bir sonraki karede devam et
+    requestAnimationFrame(() => {
+      const end = $("#listEnd");
+      if (end && S.view === "posts" && end.getBoundingClientRect().top < window.innerHeight + 600) appendMore();
+    });
+  }
+  function updateMoreBtn() {
+    const m = $("#loadMore");
+    if (!m || !listState) return;
+    const rest = listState.list.length - listState.shown;
+    m.hidden = rest <= 0;
+    const b = m.querySelector("button");
+    if (b) b.textContent = `Daha fazla göster (${rest})`;
   }
 
   function renderPosts() {
@@ -637,49 +741,55 @@
     if (!S.loaded) { el.innerHTML = `<div class="stack" style="margin-top:16px">${'<div class="skeleton"></div>'.repeat(6)}</div>`; return; }
     const f = S.f;
     const list = filteredPosts();
+    const c = list.counts;
     const now = ist();
     const ranges = [
       ["today", "Bugün"], ["tomorrow", "Yarın"], ["week", "7 gün"], ["upcoming", "Yaklaşan"], ["past", "Geçmiş"], ["all", "Tümü"],
     ];
-    const statuses = [["all", "Tüm durumlar"], ["planlandı", "Planlandı"], ["yapıldı", "Yapıldı"], ["beklemede", "Beklemede"], ["late", "Geciken"]];
+    const statuses = [
+      ["all", "Tümü", c.all], ["active", "İptaller hariç", c.all - c.iptal], ["planlandı", "Planlandı", c["planlandı"]], ["yapıldı", "Yapıldı", c["yapıldı"]],
+      ["beklemede", "Beklemede", c.beklemede], [CANCEL, "İptal edildi", c.iptal], ["late", "Geciken", c.late],
+    ];
     const types = [["all", "Tüm türler"], ["post", "Post"], ["story", "Story"], ["combined", "Post + Story"]];
     const modes = [["all", "Tüm planlar"], ["single", "Günlükleri gizle"], ["daily", "Sadece günlük"]];
-    const activeExtra = (f.type !== "all") + (f.status !== "all") + (f.mode !== "all");
-
-    let rows = "";
-    let lastDay = null;
+    const activeExtra = (f.type !== "all") + (f.mode !== "all");
     const showSep = f.range !== "today" && f.range !== "tomorrow" && f.range !== "date";
-    list.slice(0, S.limit).forEach((p) => {
-      if (showSep && p.scheduledDate !== lastDay) {
-        lastDay = p.scheduledDate;
-        rows += `<div class="day-sep">${esc(dayLabel(lastDay))}</div>`;
-      }
-      rows += postRow(p, now);
-    });
-    const shares = list.reduce((s, p) => s + p.selectedAccounts.length, 0);
+    listState = { list, shown: 0, lastDay: null, showSep, now };
+    const first = rowsHtml(0, Math.max(CHUNK, S.limit));
+    const shares = list.reduce((s, p) => s + (isCancelled(p) ? 0 : p.selectedAccounts.length), 0);
 
     el.innerHTML = `
       <div class="filterbar ${S.filtersOpen ? "expanded" : ""}">
-        <div class="chips scroll">
+        <div class="chips scroll range-chips">
           ${ranges.map(([k, l]) => `<button class="chip${f.range === k ? " active" : ""}" data-range="${k}">${l}</button>`).join("")}
-          <label class="chip${f.range === "date" ? " active" : ""}" title="Belirli bir gün">📅<input type="date" id="rangeDate" value="${esc(f.range === "date" ? f.date : "")}" /></label>
-          <button class="chip only-mobile${activeExtra ? " active" : ""}" data-action="toggle-filters">${svg("filter", 'width="14" height="14"')} Filtre${activeExtra ? " · " + activeExtra : ""}</button>
+          <label class="chip date-pick${f.range === "date" ? " active" : ""}" title="Belirli bir gün">${svg("cal", 'width="15" height="15"')}<input type="date" id="rangeDate" value="${esc(f.range === "date" ? f.date : "")}" aria-label="Tarih seç" /></label>
         </div>
-        <div class="filter-row more">
-          <div class="chips scroll">${statuses.map(([k, l]) => `<button class="chip${f.status === k ? " active" : ""}" data-status-f="${k}">${l}</button>`).join("")}</div>
-          <select class="select" id="fType">${types.map(([k, l]) => `<option value="${k}"${f.type === k ? " selected" : ""}>${l}</option>`).join("")}</select>
-          <select class="select" id="fMode">${modes.map(([k, l]) => `<option value="${k}"${f.mode === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <div class="chips scroll status-chips">${statuses.map(([k, l, n]) => `<button class="chip sc-${k === CANCEL ? "cancel" : k === "planlandı" ? "planned" : k === "yapıldı" ? "done" : k === "beklemede" ? "hold" : k}${f.status === k ? " active" : ""}" data-status-f="${k}">${l}<span class="n">${n}</span></button>`).join("")}</div>
+        <div class="filter-row">
+          <button class="btn btn-sm only-mobile${activeExtra ? " is-on" : ""}" data-action="toggle-filters">${svg("filter", 'width="15" height="15"')} Filtre${activeExtra ? " · " + activeExtra : ""}</button>
+          <div class="filter-more">
+            <select class="select" id="fType" aria-label="Tür">${types.map(([k, l]) => `<option value="${k}"${f.type === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+            <select class="select" id="fMode" aria-label="Plan">${modes.map(([k, l]) => `<option value="${k}"${f.mode === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+          </div>
           <span class="grow"></span>
-          <span class="result-info">${list.length} paylaşım · ${shares} hesap paylaşımı</span>
+          <span class="result-info">${list.length} paylaşım · ${shares} hesap</span>
         </div>
       </div>
-      <div class="post-list">${rows || emptyState(f.q ? "Sonuç bulunamadı" : "Bu aralıkta paylaşım yok", f.q ? "Farklı bir kelime veya tarih aralığı dene." : "Filtreleri değiştir ya da yeni paylaşım planla.", !f.q)}</div>
-      ${list.length > S.limit ? `<div class="load-more"><button class="btn" data-action="more">Daha fazla göster (${list.length - S.limit})</button></div>` : ""}`;
+      <div class="post-list" id="postList">${first || emptyState(f.q ? "Sonuç bulunamadı" : "Bu aralıkta paylaşım yok", f.q ? "Farklı bir kelime veya tarih aralığı dene." : "Filtreleri değiştir ya da yeni paylaşım planla.", !f.q)}</div>
+      <div class="load-more" id="loadMore" hidden><button class="btn" data-action="more">Daha fazla göster</button></div>
+      <div class="list-end" id="listEnd" aria-hidden="true"></div>`;
+    updateMoreBtn();
+    // Kaydırdıkça otomatik yükle (sonsuz liste). Desteklenmezse "Daha fazla" butonu kalır.
+    if ("IntersectionObserver" in window) {
+      if (!listObserver) listObserver = new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) appendMore(); }, { rootMargin: "600px 0px" });
+      listObserver.disconnect();
+      listObserver.observe($("#listEnd"));
+    }
   }
 
   function gotoPosts(range, extra) {
     S.f = Object.assign({ range: range || "today", date: "", type: "all", status: "all", mode: "all", q: S.f.q }, extra || {});
-    S.limit = 40;
+    S.limit = CHUNK;
     setView("posts");
   }
 
@@ -694,24 +804,22 @@
     const first = `${S.cal}-01`;
     const startOffset = weekdayIdx(first);
     const gridStart = addDays(first, -startOffset);
-    const byDay = {};
-    S.posts.forEach((p) => { (byDay[p.scheduledDate] = byDay[p.scheduledDate] || []).push(p); });
-    Object.values(byDay).forEach((arr) => arr.sort((a, b) => (a.scheduledTime || "").localeCompare(b.scheduledTime || "")));
     const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("tr-TR", { month: "long", year: "numeric", timeZone: "UTC" });
     let cells = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"].map((d) => `<div class="cal-dow">${d}</div>`).join("");
     for (let i = 0; i < 42; i++) {
       const d = addDays(gridStart, i);
       if (i >= 35 && d.slice(0, 7) !== S.cal) break;
-      const posts = byDay[d] || [];
-      const lateN = posts.filter((p) => isLate(p, now)).length;
-      const allDone = posts.length && posts.every((p) => p.status === "yapıldı");
+      const posts = postsOn(d);
+      const live = posts.filter((p) => !isCancelled(p));
+      const lateN = live.filter((p) => isLate(p, now)).length;
+      const allDone = live.length && live.every((p) => p.status === "yapıldı");
       const evs = posts.slice(0, 3).map((p) => {
-        const cls = isLate(p, now) ? "late" : p.status === "yapıldı" ? "done" : p.status === "beklemede" ? "hold" : "";
+        const cls = isLate(p, now) ? "late" : (STATUS[p.status] || {}).tl || "";
         return `<div class="cal-ev ${cls}" title="${esc(p.scheduledTime + " " + (p.title || ""))}">${esc(p.scheduledTime)} ${esc(p.title || "")}</div>`;
       }).join("");
       cells += `<div class="cal-day${d.slice(0, 7) !== S.cal ? " out" : ""}${d === now.date ? " today" : ""}" data-day="${d}">
         <span class="dnum">${dUTC(d).getUTCDate()}</span>${evs}${posts.length > 3 ? `<span class="cal-more">+${posts.length - 3} daha</span>` : ""}
-        ${posts.length ? `<span class="cal-count ${lateN ? "late" : allDone ? "done" : ""}">${posts.length}</span>` : ""}
+        ${live.length ? `<span class="cal-count ${lateN ? "late" : allDone ? "done" : ""}">${live.length}</span>` : posts.length ? `<span class="cal-count cancel">${posts.length}</span>` : ""}
       </div>`;
     }
     el.innerHTML = `
@@ -735,7 +843,7 @@
     const q = trLower(S.accQuery);
     const usage = {};
     const today = ist().date;
-    S.posts.forEach((p) => { if (p.scheduledDate >= today) uniq(p.selectedAccounts.map((k) => splitKey(k).name)).forEach((n) => { usage[n] = (usage[n] || 0) + 1; }); });
+    S.posts.forEach((p) => { if (p.scheduledDate >= today && !isCancelled(p)) uniq(p.selectedAccounts.map((k) => splitKey(k).name)).forEach((n) => { usage[n] = (usage[n] || 0) + 1; }); });
     const total = cfgAccountsFlat().length;
     const groups = S.cfg.groups.map((g) => {
       const accs = g.accounts.filter((a) => !q || trLower(a).includes(q));
@@ -930,10 +1038,12 @@
       </div>
       <div class="drawer-body">
         ${lock ? `<div class="notice">✎ Bu paylaşım şu anda başka bir kullanıcı tarafından düzenleniyor.</div>` : ""}
-        ${late ? `<div class="notice" style="background:var(--danger-soft);color:var(--danger)">🚨 Bu paylaşımın saati geçti ve hâlâ “Planlandı” durumunda.</div>` : ""}
+        ${late ? `<div class="notice danger">🚨 Bu paylaşımın saati geçti ve hâlâ “Planlandı” durumunda.</div>` : ""}
+        ${isCancelled(p) ? `<div class="notice muted-notice">${svg("ban", 'width="18" height="18"')}<span>Bu paylaşım <b>iptal edildi</b>. Gecikme uyarısı ve sayaçlara dahil edilmez.</span><button class="btn btn-sm" data-set-status="planlandı">${svg("undo", 'width="15" height="15"')} Geri al</button></div>` : ""}
         <div class="section">
-          <div class="seg full status-seg" role="group" aria-label="Durum">
-            ${Object.entries(STATUS).map(([k, s]) => `<button class="${s.cls}${p.status === k ? " on" : ""}" data-set-status="${esc(k)}">${esc(s.label)}</button>`).join("")}
+          <div class="section-title">Durum</div>
+          <div class="status-grid" role="group" aria-label="Durum">
+            ${Object.entries(STATUS).map(([k, s]) => `<button type="button" class="sg-btn ${s.cls}${p.status === k ? " on" : ""}" data-set-status="${esc(k)}" aria-pressed="${p.status === k}">${svg(s.icon)}<span>${esc(s.label)}</span></button>`).join("")}
           </div>
         </div>
         <div class="meta-grid">
@@ -946,7 +1056,7 @@
         ${p.storyLink || p.storyLinkTitle ? `<div class="section"><div class="section-title">Story linki</div>
           <div class="textbox small">${p.storyLinkTitle ? `<b>${esc(p.storyLinkTitle)}</b><br/>` : ""}${p.storyLink ? `<a href="${esc(p.storyLink)}" target="_blank" rel="noopener">${esc(p.storyLink)}</a>` : ""}
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.storyLink ? `<button class="btn btn-sm" data-copy="storyLink">Linki kopyala</button>` : ""}${p.storyLinkTitle ? `<button class="btn btn-sm" data-copy="storyLinkTitle">Başlığı kopyala</button>` : ""}</div></div></div>` : ""}
-        ${p.notes ? `<div class="section"><div class="section-title">Not</div><div class="textbox small" style="background:var(--warn-soft)"><button class="btn btn-sm copy-btn" data-copy="notes">${svg("copy", 'width="14" height="14"')} Kopyala</button>${esc(p.notes)}</div></div>` : ""}
+        ${p.notes ? `<div class="section"><div class="section-title">Not</div><div class="textbox small note"><button class="btn btn-sm copy-btn" data-copy="notes">${svg("copy", 'width="14" height="14"')} Kopyala</button>${esc(p.notes)}</div></div>` : ""}
         <div class="section">
           <div class="section-title">Hesaplar <span class="r">${done}/${total} tamamlandı</span></div>
           <div class="progress" style="max-width:none;height:7px"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div>
@@ -954,11 +1064,14 @@
         </div>
         ${p.files.length ? `<div class="section"><div class="section-title">Dosyalar <span class="r">${p.files.length} dosya ${p.files.length > 1 ? `· <a href="/api/download-all/${encodeURIComponent(p.id)}">Tümünü indir (ZIP)</a>` : ""}</span></div><div class="files">${files}</div></div>` : ""}
         ${siblings.length > 1 ? `<div class="section"><div class="section-title">Plan serisi <span class="r">${siblings.length} paylaşım</span></div>
-          <div class="chips">${siblings.map((s) => `<button class="chip${String(s.id) === String(p.id) ? " active" : ""}" data-open="${esc(s.id)}">${esc(fmtDate(s.scheduledDate, { day: "numeric", month: "short" }))}${s.status === "yapıldı" ? " ✓" : ""}</button>`).join("")}</div></div>` : ""}
+          <div class="chips">${siblings.map((s) => `<button class="chip${String(s.id) === String(p.id) ? " active" : ""}" data-open="${esc(s.id)}">${esc(fmtDate(s.scheduledDate, { day: "numeric", month: "short" }))}${s.status === "yapıldı" ? " ✓" : isCancelled(s) ? " ✕" : ""}</button>`).join("")}</div></div>` : ""}
         <p class="muted" style="font-size:12px;margin:0">Oluşturuldu: ${esc(p.createdAt || "-")}${p.updatedAt ? " · Güncellendi: " + esc(p.updatedAt) : ""}</p>
       </div>
       <div class="drawer-foot">
         <button class="btn btn-danger btn-icon" data-delete="${esc(p.id)}" title="Sil" aria-label="Sil">${svg("trash")}</button>
+        ${isCancelled(p)
+          ? `<button class="btn" data-set-status="planlandı" title="Paylaşımı tekrar planlandı yap">${svg("undo")}<span class="lbl">İptali geri al</span></button>`
+          : `<button class="btn btn-cancel" data-set-status="${CANCEL}" title="Paylaşımı iptal et">${svg("ban")}<span class="lbl">İptal et</span></button>`}
         <span class="spacer"></span>
         <button class="btn btn-primary" data-edit="${esc(p.id)}"${lock ? " disabled" : ""}>${svg("edit")} Düzenle</button>
       </div>`;
@@ -967,7 +1080,8 @@
 
   async function setStatus(id, status) {
     const p = S.byId.get(String(id));
-    if (!p || p.status === status) return;
+    if (!p || p.status === status || !STATUS[status]) return;
+    if (status === CANCEL && !(await confirmBox("Paylaşım iptal edilsin mi?", `“${p.title || "Başlıksız"}” iptal edildi olarak işaretlenecek. İstediğin zaman geri alabilirsin.`, "İptal et"))) return;
     const old = p.status;
     p.status = status;
     computeLate(); renderDetail(true); renderView();
@@ -977,7 +1091,7 @@
       upsertPost(r.post);
       if (S.drawer) renderDetail(true);
       beep("ok");
-      toast(`Durum: ${STATUS[status].label}`, "success", 1800);
+      toast(status === CANCEL ? "Paylaşım iptal edildi" : `Durum: ${STATUS[status].label}`, status === CANCEL ? "info" : "success", 1800);
     } catch (e) {
       p.status = old;
       computeLate(); renderDetail(true); renderView();
@@ -1520,7 +1634,7 @@
     return new Promise((resolve) => {
       openModal(`<div class="modal-head"><h3>${esc(title)}</h3></div>
         <div class="modal-body"><p style="margin:0;color:var(--text-2)">${esc(text)}</p></div>
-        <div class="modal-foot"><button class="btn" data-close-modal>Vazgeç</button><button class="btn btn-primary" style="background:var(--danger);border-color:var(--danger)" data-confirm>${esc(okLabel || "Tamam")}</button></div>`);
+        <div class="modal-foot"><button class="btn" data-close-modal>Vazgeç</button><button class="btn btn-confirm" data-confirm>${esc(okLabel || "Tamam")}</button></div>`);
       modalResolve = resolve;
     });
   }
@@ -1565,6 +1679,7 @@
     const dark = document.documentElement.dataset.theme !== "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("theme", dark ? "dark" : "light");
+    $$('meta[name="theme-color"]').forEach((m) => { m.setAttribute("content", dark ? "#0b0e14" : "#f5f6fa"); m.removeAttribute("media"); });
     renderNav();
     if ($("#modalWrap").classList.contains("open") && $("#lateToggleM")) openMenu();
   }
@@ -1634,8 +1749,8 @@
       if (g === "late") return gotoPosts("today", { status: "late" });
       return gotoPosts(g);
     }
-    if ((el = a("[data-range]"))) { S.f.range = el.dataset.range; S.f.date = ""; S.limit = 40; return renderPosts(); }
-    if ((el = a("[data-status-f]"))) { S.f.status = el.dataset.statusF; S.limit = 40; return renderPosts(); }
+    if ((el = a("[data-range]"))) { S.f.range = el.dataset.range; S.f.date = ""; S.limit = CHUNK; return renderPosts(); }
+    if ((el = a("[data-status-f]"))) { S.f.status = el.dataset.statusF; S.limit = CHUNK; return renderPosts(); }
     if ((el = a("[data-cal]"))) {
       const n = Number(el.dataset.cal);
       if (!n) S.cal = ist().date.slice(0, 7);
@@ -1662,7 +1777,7 @@
         case "menu": return openMenu();
         case "holding": return openHolding("post");
         case "theme": return toggleTheme();
-        case "more": S.limit += 60; return renderPosts();
+        case "more": return appendMore();
         case "toggle-filters": S.filtersOpen = !S.filtersOpen; return renderPosts();
       }
     }
@@ -1683,7 +1798,7 @@
 
   document.addEventListener("change", (e) => {
     const t = e.target;
-    if (t.id === "rangeDate") { S.f.range = t.value ? "date" : "today"; S.f.date = t.value; S.limit = 40; renderPosts(); }
+    if (t.id === "rangeDate") { S.f.range = t.value ? "date" : "today"; S.f.date = t.value; S.limit = CHUNK; renderPosts(); }
     if (t.id === "fType") { S.f.type = t.value; renderPosts(); }
     if (t.id === "fMode") { S.f.mode = t.value; renderPosts(); }
     if (t.id === "lateToggle") setLateEnabled(t.checked);
@@ -1701,7 +1816,7 @@
   const onSearch = debounce((v) => {
     const had = !!S.f.q;
     S.f.q = v;
-    S.limit = 40;
+    S.limit = CHUNK;
     if (v && !had && S.f.range !== "all") S.f.range = "all";
     if (!v && had && S.f.range === "all") S.f.range = "today";
     if (S.view !== "posts") setView("posts", { keepScroll: true }); else renderPosts();
@@ -1719,6 +1834,10 @@
     closeDrawer(true);
   });
   window.addEventListener("scroll", () => $("#topbar").classList.toggle("scrolled", window.scrollY > 4), { passive: true });
+  // Gün başlıkları üst çubuğun hemen altında yapışsın (mobilde üst çubuk yüksekliği değişken)
+  const syncTopbarH = () => document.documentElement.style.setProperty("--topbar-sticky", $("#topbar").offsetHeight + "px");
+  window.addEventListener("resize", debounce(syncTopbarH, 120), { passive: true });
+  syncTopbarH();
   window.addEventListener("beforeunload", () => {
     if (S.drawer && S.drawer.id) {
       const body = (o) => new Blob([JSON.stringify(o)], { type: "application/json" });

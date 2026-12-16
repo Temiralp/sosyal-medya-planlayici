@@ -360,7 +360,8 @@ setInterval(() => {
   const now = moment();
 
   posts.forEach((post) => {
-    if (post.status === "yapıldı") {
+    // Tamamlanan ve iptal edilen paylaşımlar için hatırlatma gönderilmez
+    if (post.status === "yapıldı" || post.status === "iptal") {
       return;
     }
 
@@ -893,6 +894,12 @@ app.put("/api/posts/:id/status", (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
+
+    // Geçerli durumlar (eski ve yeni arayüz aynı değerleri kullanır)
+    const ALLOWED_STATUSES = ["planlandı", "yapılıyor", "yapıldı", "beklemede", "iptal"];
+    if (!ALLOWED_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: "Geçersiz durum" });
+    }
 
     const posts = readPosts();
     const postIndex = posts.findIndex((post) => post.id == id);
