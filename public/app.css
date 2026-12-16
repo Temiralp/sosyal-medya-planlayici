@@ -703,6 +703,12 @@ img { max-width: 100%; display: block; }
 .textbox, .drawer-body .textbox, .pr-title, .file-info b { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .copy-btn { -webkit-user-select: none; user-select: none; }
 
+/* Günlük planlarda "Tüm günlerden sil" telefonda üstte tam genişlik */
+@media (max-width: 559px) {
+  .drawer-foot.has-series { flex-wrap: wrap; }
+  .drawer-foot.has-series [data-delete-series] { order: -1; flex: 1 1 100%; height: 44px; }
+}
+
 /* =========================================================================
    Küçük telefon
    ========================================================================= */

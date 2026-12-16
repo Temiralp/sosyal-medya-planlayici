@@ -1067,8 +1067,9 @@
           <div class="chips">${siblings.map((s) => `<button class="chip${String(s.id) === String(p.id) ? " active" : ""}" data-open="${esc(s.id)}">${esc(fmtDate(s.scheduledDate, { day: "numeric", month: "short" }))}${s.status === "yapıldı" ? " ✓" : isCancelled(s) ? " ✕" : ""}</button>`).join("")}</div></div>` : ""}
         <p class="muted" style="font-size:12px;margin:0">Oluşturuldu: ${esc(p.createdAt || "-")}${p.updatedAt ? " · Güncellendi: " + esc(p.updatedAt) : ""}</p>
       </div>
-      <div class="drawer-foot">
-        <button class="btn btn-danger btn-icon" data-delete="${esc(p.id)}" title="Sil" aria-label="Sil">${svg("trash")}</button>
+      <div class="drawer-foot${siblings.length > 1 ? " has-series" : ""}">
+        <button class="btn btn-danger btn-icon" data-delete="${esc(p.id)}" title="${siblings.length > 1 ? "Sadece bu günü sil" : "Sil"}" aria-label="${siblings.length > 1 ? "Sadece bu günü sil" : "Sil"}">${svg("trash")}</button>
+        ${siblings.length > 1 ? `<button class="btn btn-danger" data-delete-series="${esc(p.id)}" title="Bu plan serisindeki ${siblings.length} paylaşımın hepsini sil">${svg("layers")}<span class="lbl">Tüm günlerden sil</span></button>` : ""}
         ${isCancelled(p)
           ? `<button class="btn" data-set-status="planlandı" title="Paylaşımı tekrar planlandı yap">${svg("undo")}<span class="lbl">İptali geri al</span></button>`
           : `<button class="btn btn-cancel" data-set-status="${CANCEL}" title="Paylaşımı iptal et">${svg("ban")}<span class="lbl">İptal et</span></button>`}
@@ -1130,7 +1131,8 @@
 
   async function deletePost(id) {
     const p = S.byId.get(String(id));
-    const ok = await confirmBox("Paylaşım silinsin mi?", `“${p ? p.title : ""}” ve bu paylaşıma ait (başka paylaşımın kullanmadığı) dosyalar kalıcı olarak silinir.`, "Sil");
+    const inSeries = p && p.planBatchId && S.posts.some((x) => x !== p && x.planBatchId === p.planBatchId);
+    const ok = await confirmBox(inSeries ? "Sadece bu gün silinsin mi?" : "Paylaşım silinsin mi?", `${inSeries ? "Planın diğer günleri kalır. " : ""}“${p ? p.title : ""}” ve bu paylaşıma ait (başka paylaşımın kullanmadığı) dosyalar kalıcı olarak silinir.`, "Sil");
     if (!ok) return;
     try {
       const r = await api(`/api/posts/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1142,6 +1144,34 @@
       renderView(); renderNav();
       toast("Paylaşım silindi", "success");
     } catch (e) { toast("Silinemedi: " + e.message, "error"); }
+  }
+
+  // Günlük / seri planın tüm günlerini sil (her paylaşım sunucuda tek tek silinir)
+  async function deleteSeries(id) {
+    const p = S.byId.get(String(id));
+    if (!p || !p.planBatchId) return deletePost(id);
+    const list = S.posts.filter((x) => x.planBatchId === p.planBatchId);
+    const first = list.reduce((m, x) => (!m || x._k < m._k ? x : m), null);
+    const last = list.reduce((m, x) => (!m || x._k > m._k ? x : m), null);
+    const range = first && last ? `${fmtDate(first.scheduledDate, { day: "numeric", month: "short" })} – ${fmtDate(last.scheduledDate, { day: "numeric", month: "short" })}` : "";
+    const ok = await confirmBox(
+      `${list.length} günün hepsi silinsin mi?`,
+      `“${p.title || "Başlıksız"}” planındaki ${list.length} paylaşımın tamamı (${range}) ve bunlara ait dosyalar kalıcı olarak silinir. Bu işlem geri alınamaz.`,
+      `${list.length} paylaşımı sil`
+    );
+    if (!ok) return;
+    let done = 0, failed = 0;
+    toast(`${list.length} paylaşım siliniyor…`, "info", 1500);
+    for (const x of list) {
+      try {
+        const r = await api(`/api/posts/${encodeURIComponent(x.id)}`, { method: "DELETE" });
+        if (r && r.success) done++; else failed++;
+      } catch (_) { failed++; }
+    }
+    closeDrawer();
+    await loadPosts();
+    if (failed) toast(`${done} paylaşım silindi, ${failed} tanesi silinemedi`, "error", 5000);
+    else toast(`Planın ${done} günü de silindi`, "success", 3000);
   }
 
   // ---------- Oluştur / Düzenle ----------
@@ -1735,6 +1765,7 @@
     }
     if ((el = a("[data-copy]"))) { const p = S.byId.get(S.drawer.id); return copyText(p[el.dataset.copy] || ""); }
     if ((el = a("[data-edit]"))) return openCompose(el.dataset.edit);
+    if ((el = a("[data-delete-series]"))) return deleteSeries(el.dataset.deleteSeries);
     if ((el = a("[data-delete]"))) return deletePost(el.dataset.delete);
 
     // Liste / kartlar
