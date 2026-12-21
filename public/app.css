@@ -333,6 +333,9 @@ img { max-width: 100%; display: block; }
 [data-theme="dark"] .tag.t-story { background: #3a1537; color: #f0abfc; }
 [data-theme="dark"] .tag.t-combined { background: #0f2a27; color: #5eead4; }
 .tag.t-plan { background: var(--info-soft); color: var(--info); }
+.tag.t-bulk { background: #efe9ff; color: #6d28d9; }
+[data-theme="dark"] .tag.t-bulk { background: #2a1d4a; color: #c4b5fd; }
+.section-title .tag.t-bulk { margin-left: 0; margin-right: auto; text-transform: none; letter-spacing: 0; }
 .tag.lock { background: var(--warn-soft); color: var(--warn); }
 
 .status {

@@ -48,7 +48,7 @@ app.use(express.static("public"));
 
 app.post("/login", (req, res) => {
   const { username, password } = req.body;
-  if ((username === "admin" || username === "kut") && password === "ozd12345!") {
+  if ((username === "admin" || username === "kut") && password === "54321ozd!?") {
     res.cookie("auth_token", username, { httpOnly: true, maxAge: 24 * 60 * 60 * 1000 }); // 1 day
     res.json({ success: true });
   } else {
@@ -137,10 +137,12 @@ const VIEW_TIMEOUT = 10000; // 10 saniye hareketsizlikte lock düşer
 
 const cleanExpiredLocks = () => {
   const now = Date.now();
+  let changed = false;
   // Düzenleme kilitlerini temizle
   for (const [postId, editInfo] of activeEdits.entries()) {
     if (now - editInfo.lastActive > EDIT_TIMEOUT) {
       activeEdits.delete(postId);
+      changed = true;
       console.log(`Edit lock expired for post ${postId}`);
     }
   }
@@ -148,9 +150,11 @@ const cleanExpiredLocks = () => {
   for (const [postId, viewInfo] of activeViews.entries()) {
     if (now - viewInfo.lastActive > VIEW_TIMEOUT) {
       activeViews.delete(postId);
+      changed = true;
       console.log(`View lock expired for post ${postId}`);
     }
   }
+  if (changed) notifyLocksChanged();
 };
 
 // Görsellerden EXIF, XMP, IPTC ve Canva / AI (ContainsAiGeneratedContent vb.) meta verilerini temizler
@@ -197,32 +201,33 @@ async function stripImageMetadata(filePath) {
 }
 
 // Veri okuma fonksiyonu
+// Senkron hızlandırma: dosya değişmediyse diskten tekrar okumayız, son okunan metni kullanırız.
+// Her çağrı yine yeni bir dizi döndürür (JSON.parse), böylece istekler birbirinin verisini bozmaz.
+let postsCache = { sig: null, text: null };
+const fileSig = (st) => st.mtimeMs + ":" + st.size;
+const readPostsText = () => {
+  if (!fs.existsSync(DATA_FILE)) return null;
+  const st = fs.statSync(DATA_FILE);
+  const sig = fileSig(st);
+  if (postsCache.sig !== sig || postsCache.text === null) {
+    postsCache = { sig, text: fs.readFileSync(DATA_FILE, "utf8") };
+  }
+  return postsCache.text;
+};
 const readPosts = () => {
   try {
-    if (fs.existsSync(DATA_FILE)) {
-      console.log("Veri dosyası bulundu:", DATA_FILE);
-      const fileStats = fs.statSync(DATA_FILE);
-      console.log("Dosya boyutu:", fileStats.size, "bytes");
-
-      const data = fs.readFileSync(DATA_FILE, "utf8");
-      console.log("Dosya okundu, veri uzunluğu:", data.length, "karakter");
-
-      if (data.trim() === "") {
-        console.log("Dosya boş, boş dizi döndürülüyor");
-        return [];
-      }
-
-      const parsedData = JSON.parse(data);
-      console.log("JSON parse edildi, post sayısı:", parsedData.length);
-      return parsedData;
-    } else {
+    const data = readPostsText();
+    if (data === null) {
       console.log("Veri dosyası bulunamadı, boş dizi döndürülüyor");
       return [];
     }
+    if (data.trim() === "") return [];
+    return JSON.parse(data);
   } catch (error) {
     console.error("Veri okuma hatası detayı:", error);
     console.error("Error code:", error.code);
     console.error("Error path:", error.path);
+    postsCache = { sig: null, text: null };
 
     // Eğer dosya bozuksa yedek al ve sıfırla
     if (error instanceof SyntaxError) {
@@ -239,6 +244,9 @@ const readPosts = () => {
     return [];
   }
 };
+
+// Filtresiz /api/posts yanıtı için hazır JSON (dosya değişene kadar tekrar sıralanıp çevrilmez)
+let postsResponseCache = { sig: null, body: null, etag: null };
 
 // Veri yazma fonksiyonu
 // Bir dosyanın başka paylaşımlar tarafından kullanılıp kullanılmadığını kontrol et
@@ -287,6 +295,12 @@ const writePosts = (posts) => {
     // Dosyaya yaz
     fs.writeFileSync(DATA_FILE, jsonData, "utf8");
     console.log("Veri başarıyla yazıldı:", DATA_FILE);
+    try {
+      postsCache = { sig: fileSig(fs.statSync(DATA_FILE)), text: jsonData };
+    } catch (_) {
+      postsCache = { sig: null, text: null };
+    }
+    postsResponseCache = { sig: null, body: null, etag: null };
 
     // Güncelleme zamanını güncelle
     lastDataUpdate = Date.now();
@@ -295,13 +309,6 @@ const writePosts = (posts) => {
     if (fs.existsSync(DATA_FILE)) {
       const fileSize = fs.statSync(DATA_FILE).size;
       console.log("Dosya boyutu:", fileSize, "bytes");
-
-      // Çok küçük sunucularda dosya yazma gecikmesi olabilir, kısa bir bekleme ekle
-      if (process.env.NODE_ENV === "production") {
-        // Üretim ortamında dosya yazma işleminin tamamlanması için kısa bekleme
-        const start = Date.now();
-        while (Date.now() - start < 50) { } // 50ms bekleme
-      }
 
       return true;
     } else {
@@ -335,11 +342,34 @@ const notifyPostUpdate = () => {
   }
 };
 
+// Düzenleme/görüntüleme kilitleri değişince herkese anında bildir (5 sn yoklamayı beklemeden)
+const locksSnapshot = () => {
+  const edits = {};
+  for (const [postId, editInfo] of activeEdits.entries()) edits[postId] = editInfo.clientId;
+  const views = {};
+  for (const [postId, viewInfo] of activeViews.entries()) views[postId] = viewInfo.clientId;
+  return { activeEdits: edits, activeViews: views };
+};
+let lastLocksJson = "";
+let locksTimer = null;
+const notifyLocksChanged = () => {
+  if (locksTimer) return;
+  locksTimer = setTimeout(() => {
+    locksTimer = null;
+    const snap = locksSnapshot();
+    const json = JSON.stringify(snap);
+    if (json === lastLocksJson) return;
+    lastLocksJson = json;
+    if (io) io.emit("locksUpdated", snap);
+  }, 100);
+};
+
 // Socket bağlantılarını dinle
 io.on("connection", (socket) => {
   console.log("Soket bağlantısı kuruldu:", socket.id);
   // Bağlanan kullanıcıya güncel durum bilgisini hemen gönder
   socket.emit("postsUpdated", { lastUpdate: lastDataUpdate });
+  socket.emit("locksUpdated", locksSnapshot());
 });
 
 // Moment.js'i dahil et
@@ -471,13 +501,16 @@ app.post("/api/posts/:id/editing", (req, res) => {
       }
       
       // Kilidi güncelle
+      const wasEditing = activeEdits.get(id);
       activeEdits.set(id, { clientId, lastActive: Date.now() });
+      if (!wasEditing || wasEditing.clientId !== clientId) notifyLocksChanged();
       res.json({ success: true, isEditing: false });
     } else {
       // Kilidi kaldır
       const currentEdit = activeEdits.get(id);
       if (currentEdit && currentEdit.clientId === clientId) {
         activeEdits.delete(id);
+        notifyLocksChanged();
       }
       res.json({ success: true, isEditing: false });
     }
@@ -500,12 +533,15 @@ app.post("/api/posts/:id/viewing", (req, res) => {
     cleanExpiredLocks();
 
     if (isViewing) {
+      const wasViewing = activeViews.get(id);
       activeViews.set(id, { clientId, lastActive: Date.now() });
+      if (!wasViewing || wasViewing.clientId !== clientId) notifyLocksChanged();
       res.json({ success: true, isViewing: true });
     } else {
       const currentView = activeViews.get(id);
       if (currentView && currentView.clientId === clientId) {
         activeViews.delete(id);
+        notifyLocksChanged();
       }
       res.json({ success: true, isViewing: false });
     }
@@ -518,8 +554,23 @@ app.post("/api/posts/:id/viewing", (req, res) => {
 // Tüm postları getir (filtreleme ve arama ile)
 app.get("/api/posts", (req, res) => {
   try {
-    let posts = readPosts();
     const { search, filter, contentType, status, plannerMode } = req.query;
+
+    // Hızlı yol: filtresiz istek (yeni arayüz ve senkron yenilemeleri bunu kullanır).
+    // Dosya değişmediyse hazır JSON döner; tarayıcıda zaten varsa 304 ile hiç veri gönderilmez.
+    if (!search && !filter && !contentType && !status && !plannerMode) {
+      const text = readPostsText();
+      const sig = postsCache.sig;
+      if (text !== null && sig && postsResponseCache.sig === sig) {
+        res.set("ETag", postsResponseCache.etag);
+        res.set("Cache-Control", "no-cache");
+        if (req.headers["if-none-match"] === postsResponseCache.etag) return res.status(304).end();
+        res.type("application/json");
+        return res.send(postsResponseCache.body);
+      }
+    }
+
+    let posts = readPosts();
 
     // Arama (Search)
     if (search) {
@@ -580,6 +631,17 @@ app.get("/api/posts", (req, res) => {
       if (b.manualOrder !== undefined) return 1;
       return b.id - a.id;
     });
+
+    if (!search && !filter && !contentType && !status && !plannerMode && postsCache.sig) {
+      const body = JSON.stringify(sortedPosts);
+      const etag = '"p' + require("crypto").createHash("sha1").update(body).digest("base64").slice(0, 27) + '"';
+      postsResponseCache = { sig: postsCache.sig, body, etag };
+      res.set("ETag", etag);
+      res.set("Cache-Control", "no-cache");
+      if (req.headers["if-none-match"] === etag) return res.status(304).end();
+      res.type("application/json");
+      return res.send(body);
+    }
 
     res.json(sortedPosts);
   } catch (error) {

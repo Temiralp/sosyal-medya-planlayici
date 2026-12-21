@@ -450,6 +450,13 @@
     const seq = p.planSequence && p.planTotal ? ` ${p.planSequence}/${p.planTotal}` : "";
     return `<span class="tag t-plan" title="Planlı seri">${lbl}${seq}</span>`;
   }
+  // 20'den fazla hesap seçili paylaşımlar "Toplu paylaşım" olarak işaretlenir
+  const BULK_MIN = 20;
+  const isBulk = (p) => p.selectedAccounts.length > BULK_MIN;
+  function bulkTag(p) {
+    if (!isBulk(p)) return "";
+    return `<span class="tag t-bulk" title="${p.selectedAccounts.length} hesap seçili">Toplu paylaşım</span>`;
+  }
   function statusPill(p, late) {
     if (late) return `<span class="status s-late">Gecikti</span>`;
     const s = STATUS[p.status] || { label: p.status || "-", cls: "s-planned" };
@@ -485,7 +492,7 @@
       <div class="pr-thumb">${thumb(p)}</div>
       <div class="pr-main">
         <div class="pr-title">${esc(p.title || "Başlıksız")}</div>
-        <div class="pr-meta">${typeTag(p)}${planTag(p)}<span class="plats">${plats.map(platIcon).join("")}</span><span class="muted">${names.length} hesap${p.files.length ? ` · ${p.files.length} dosya` : ""}</span>${lockTag(p)}</div>
+        <div class="pr-meta">${typeTag(p)}${bulkTag(p)}${planTag(p)}<span class="plats">${plats.map(platIcon).join("")}</span><span class="muted">${names.length} hesap${p.files.length ? ` · ${p.files.length} dosya` : ""}</span>${lockTag(p)}</div>
         ${isCancelled(p) ? "" : `<div class="progress" title="${done}/${total} hesap tamamlandı"><i style="width:${pct}%"></i></div>`}
       </div>
       <div class="pr-side">${statusPill(p, late)}${isCancelled(p) ? "" : `<span class="pr-count">${done}/${total}</span>`}</div>
@@ -592,7 +599,7 @@
       const total = p.selectedAccounts.length, done = doneCount(p);
       tl += `<div class="tl-item ${late ? "late" : st.tl || ""}" data-open="${esc(p.id)}">
         <div class="tl-time">${esc(p.scheduledTime)}</div><div class="tl-dot"></div>
-        <div class="tl-main"><b>${esc(p.title || "Başlıksız")}</b><span>${esc(TYPES[p.contentType] || "")} · ${done}/${total} hesap ${lockTag(p)}</span></div>
+        <div class="tl-main"><b>${esc(p.title || "Başlıksız")}</b><span>${esc(TYPES[p.contentType] || "")} · ${done}/${total} hesap ${bulkTag(p)}${lockTag(p)}</span></div>
         ${statusPill(p, late)}
       </div>`;
     });
@@ -673,7 +680,9 @@
       if (f.type !== "all" && (p.contentType || "post") !== f.type) continue;
       if (f.mode !== "all") {
         const daily = modeOf(p) === "daily";
-        if (f.mode === "daily" ? !daily : daily) continue;
+        // "Sadece günlük": yalnızca günlük planlar.
+        // "Günlükleri gizle": günlük planın sadece 2. gün ve sonrası gizlenir, 1. günü görünmeye devam eder.
+        if (f.mode === "daily" ? !daily : daily && !isFirstPlanDay(p)) continue;
       }
       if (q && !p._hay.includes(q)) continue;
       // Sayaçlar (durum filtresinden bağımsız)
@@ -1058,7 +1067,7 @@
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.storyLink ? `<button class="btn btn-sm" data-copy="storyLink">Linki kopyala</button>` : ""}${p.storyLinkTitle ? `<button class="btn btn-sm" data-copy="storyLinkTitle">Başlığı kopyala</button>` : ""}</div></div></div>` : ""}
         ${p.notes ? `<div class="section"><div class="section-title">Not</div><div class="textbox small note"><button class="btn btn-sm copy-btn" data-copy="notes">${svg("copy", 'width="14" height="14"')} Kopyala</button>${esc(p.notes)}</div></div>` : ""}
         <div class="section">
-          <div class="section-title">Hesaplar <span class="r">${done}/${total} tamamlandı</span></div>
+          <div class="section-title">Hesaplar ${bulkTag(p)}<span class="r">${done}/${total} tamamlandı</span></div>
           <div class="progress" style="max-width:none;height:7px"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div>
           <div class="acc-lines">${accHtml || '<p class="muted">Hesap seçilmemiş.</p>'}</div>
         </div>
@@ -1883,26 +1892,48 @@
   // Gerçek zamanlı senkron + yedek yoklama
   // ---------------------------------------------------------------------------
   let lastUpdate = 0;
+  let sockLive = false;
+  function applyLocks(d) {
+    if (!d) return;
+    const edits = d.activeEdits || {}, views = d.activeViews || {};
+    const changed = JSON.stringify(edits) !== JSON.stringify(S.edits) || JSON.stringify(views) !== JSON.stringify(S.views);
+    S.edits = edits;
+    S.views = views;
+    if (changed && S.loaded && S.view !== "accounts") renderView();
+  }
   function initSocket() {
     if (typeof io === "undefined") return;
     try {
-      const sock = io();
-      sock.on("postsUpdated", (d) => { if (d && d.lastUpdate) lastUpdate = d.lastUpdate; reloadPosts(); });
+      const sock = io({ transports: ["websocket", "polling"] });
+      sock.on("connect", () => { sockLive = true; });
+      sock.on("disconnect", () => { sockLive = false; });
+      sock.on("postsUpdated", (d) => {
+        const lu = d && d.lastUpdate;
+        // Bağlanınca gelen ilk bildirim zaten sahip olduğumuz veriyse tekrar çekme
+        if (lu && lu === lastUpdate) return;
+        if (lu) lastUpdate = lu;
+        reloadPosts();
+      });
+      sock.on("locksUpdated", applyLocks);
       sock.on("notification", (n) => { if (n && n.message) { toast("⏰ " + n.message, "warning", 7000); beep("note"); } });
     } catch (e) { console.warn("Socket.IO bağlanamadı", e); }
   }
 
+  // Yedek yoklama: soket bağlıyken seyrek (20 sn), koparsa sık (5 sn); sekme arka plandaysa hiç.
   async function poll() {
+    if (document.hidden) return;
     try {
       const r = await api("/api/last-update");
       if (!r) return;
-      const editsChanged = JSON.stringify(r.activeEdits || {}) !== JSON.stringify(S.edits) || JSON.stringify(r.activeViews || {}) !== JSON.stringify(S.views);
-      S.edits = r.activeEdits || {};
-      S.views = r.activeViews || {};
+      applyLocks(r);
       if (r.lastUpdate && lastUpdate && r.lastUpdate !== lastUpdate) reloadPosts();
       if (r.lastUpdate) lastUpdate = r.lastUpdate;
-      if (editsChanged && S.view !== "accounts") renderView();
     } catch (_) {}
+  }
+  let pollTimer = null;
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => { await poll(); schedulePoll(); }, sockLive ? 20000 : 5000);
   }
 
   // ---------------------------------------------------------------------------
@@ -1929,7 +1960,7 @@
     setView(S.view, { keepHash: true });
     initSocket();
     poll();
-    setInterval(poll, 5000);
+    schedulePoll();
     setInterval(() => { computeLate(); if (S.view === "overview") renderOverview(); }, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPosts(); poll(); } });
   }
