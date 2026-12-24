@@ -313,6 +313,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     setupEventListeners();
     initializeDarkMode(); // Dark mode başlat
     initializeHoldingChecklist(); // Holding Checklist'i başlat
+    initializeCommentOff(); // Yorum kapatma listesini başlat
     initializeLateWarning(); // Geç kalmış paylaşım uyarısını başlat
     initRealtimeSync(); // Anlık gerçek zamanlı güncellemeleri başlat
 
@@ -353,6 +354,7 @@ function initRealtimeSync() {
           lastKnownUpdate = data.lastUpdate;
         }
         loadPosts({ skipIfUnchanged: true });
+        refreshCommentOffIfOpen();
       });
     } catch (err) {
       console.error("Socket.IO başlatılırken hata:", err);
@@ -4673,6 +4675,97 @@ function initializeHoldingChecklist() {
       });
     });
   }
+}
+
+// ============================================================================
+// YORUM KAPATMA: bugün Facebook / LinkedIn / X'te paylaşımı yapılan hesaplar
+// (yeni arayüzdeki commentOffAccounts ile aynı kurallar)
+// ============================================================================
+function getCommentOffAccounts(posts, today) {
+  // Planın 1. günü = en erken tarihi
+  const batchFirst = {};
+  posts.forEach((p) => {
+    if (!p.planBatchId || !p.scheduledDate) return;
+    const first = batchFirst[p.planBatchId];
+    if (!first || p.scheduledDate < first) batchFirst[p.planBatchId] = p.scheduledDate;
+  });
+
+  const map = new Map(); // hesap adı -> [{ post, platforms }]
+  posts
+    .filter((p) => p.scheduledDate === today && p.status !== "iptal")
+    .filter((p) => p.contentType !== "story") // Story'lerde yorum yok
+    .filter((p) => !p.planBatchId || batchFirst[p.planBatchId] === today) // Günlük planlarda sadece 1. gün
+    .sort((a, b) => (a.scheduledTime || "").localeCompare(b.scheduledTime || ""))
+    .forEach((post) => {
+      const selected = post.selectedAccounts || [];
+      const completed = post.completedAccounts || [];
+      // Paylaşım "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır
+      const keys = post.status === "yapıldı" ? selected : selected.filter((k) => completed.includes(k));
+      const byName = new Map();
+      keys.forEach((key) => {
+        const i = key.lastIndexOf("-");
+        const name = key.slice(0, i);
+        const platform = key.slice(i + 1);
+        if (!COMMENT_OFF_PLATFORMS.includes(platform)) return;
+        if (!byName.has(name)) byName.set(name, []);
+        byName.get(name).push(platform);
+      });
+      byName.forEach((pls, name) => {
+        if (!map.has(name)) map.set(name, []);
+        map.get(name).push({ post, platforms: COMMENT_OFF_PLATFORMS.filter((pl) => pls.includes(pl)) });
+      });
+    });
+  return Array.from(map, ([name, items]) => ({ name, items })).sort((a, b) => a.name.localeCompare(b.name, "tr"));
+}
+
+async function renderCommentOffList() {
+  const box = document.getElementById("commentOffList");
+  if (!box) return;
+  try {
+    const response = await fetch("/api/posts");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const posts = (await response.json()).map(normalizePostAccounts);
+    const today = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Istanbul" }).slice(0, 10);
+    const list = getCommentOffAccounts(posts, today);
+    const intro = `<p class="comment-off-intro">Bugün (${today.split("-").reverse().join(".")}) Facebook, LinkedIn ve X'te paylaşım yapılan <strong>${list.length} hesap</strong>. Yorumlarını kapatmayı unutmayın.</p>`;
+    box.innerHTML = list.length
+      ? intro + list.map((a) => `<div class="comment-off-row"><strong>${escapeHtml(a.name)}</strong>${a.items
+          .map(({ post, platforms: pls }) => `<button type="button" class="comment-off-post" data-comment-post="${post.id}">
+            ${pls.map((pl) => `<span class="comment-off-plat">${pl === "Twitter" ? "X" : pl}</span>`).join("")}
+            <span>${escapeHtml(post.scheduledTime || "")} · ${escapeHtml(post.title || "Başlıksız")}</span></button>`)
+          .join("")}</div>`).join("")
+      : `<p class="comment-off-intro">Şu an kapatılacak yorum yok. Paylaşımlar "Yapıldı" olunca hesaplar burada görünür.</p>`;
+  } catch (error) {
+    console.error("Yorum kapatma listesi yüklenemedi:", error);
+    box.innerHTML = `<p class="comment-off-intro">Liste yüklenemedi, sayfayı yenileyip tekrar deneyin.</p>`;
+  }
+}
+
+function refreshCommentOffIfOpen() {
+  const modal = document.getElementById("commentOffModal");
+  if (modal && modal.style.display === "block") renderCommentOffList();
+}
+
+function initializeCommentOff() {
+  const modal = document.getElementById("commentOffModal");
+  const btn = document.getElementById("commentOffBtn");
+  if (!modal || !btn) return;
+  const close = () => { modal.style.display = "none"; };
+
+  btn.addEventListener("click", () => {
+    document.getElementById("commentOffList").innerHTML = '<p class="comment-off-intro">Yükleniyor...</p>';
+    modal.style.display = "block";
+    renderCommentOffList();
+  });
+  document.getElementById("commentOffClose").addEventListener("click", close);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) return close();
+    const row = event.target.closest("[data-comment-post]");
+    if (row) {
+      close();
+      focusOnPost(row.dataset.commentPost);
+    }
+  });
 }
 
 // ============================================================================

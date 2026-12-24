@@ -4675,3 +4675,15 @@ tr:hover {
     backdrop-filter: none !important;
   }
 }
+
+/* Yorum Kapatma listesi */
+.comment-off-intro { margin: 0 0 12px; font-size: 0.9rem; }
+.comment-off-row { padding: 10px 0; border-top: 1px solid rgba(127, 140, 141, 0.35); }
+.comment-off-post { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; margin-top: 4px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 0.85rem; text-align: left; cursor: pointer; }
+.comment-off-post:hover { text-decoration: underline; }
+.comment-off-plat { padding: 2px 8px; border-radius: 4px; background: #0369a1; color: #fff; font-size: 0.75rem; font-weight: 600; }
+/* Üst menüye buton eklenince başlık üç satıra taşmasın */
+@media (min-width: 769px) {
+  .top-header h1 { font-size: 1.45rem; }
+  #darkModeToggle { flex-shrink: 0; }
+}

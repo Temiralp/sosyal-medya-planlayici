@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
   <title>ÖZDİLEK&SEMANTİK SOSYAL MEDYA PLANLAMA SİSTEMİ</title>
-  <link rel="stylesheet" href="style.css?v=2.0.7" />
+  <link rel="stylesheet" href="style.css?v=2.0.8" />
 </head>
 
 <body>
@@ -30,6 +30,8 @@
         <a href="https://mkafka.ozdilekteyim.com/auth/login" target="_blank" class="btn"
           style="background-color: orange; color: white; text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; border: none;">Özdilek Portal</a>
         <button id="holdingSharingBtn" class="btn-holding-sharing" style="height: 36px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 700; box-sizing: border-box;">Holding Paylaşımı</button>
+        <button id="commentOffBtn" type="button" class="btn" title="Bugün Facebook, LinkedIn ve X'te paylaşım yapılan hesaplar"
+          style="background-color: #0369a1; color: white; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 700; border: none; line-height: 1.25;">Yorum Kapatma</button>
         <a href="https://suite.adjust.com/login" target="_blank" class="btn"
           style="background-color: black; color: white; text-decoration: none; display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; border: none;">Adjust</a>
         <a href="/yeni" class="btn" title="Yeni arayüzü dene. Oradaki 'Eski sürüm' butonuyla istediğin an geri dönebilirsin."
@@ -425,6 +427,17 @@
     </div>
   </div>
 
+  <!-- Yorum Kapatma Listesi -->
+  <div id="commentOffModal" class="holding-modal">
+    <div class="holding-modal-content">
+      <div class="holding-modal-header">
+        <h2>💬 Yorum Kapatma</h2>
+        <span class="holding-modal-close" id="commentOffClose">&times;</span>
+      </div>
+      <div class="holding-modal-body" id="commentOffList"></div>
+    </div>
+  </div>
+
   <!-- Late Warning Floating Group -->
   <div class="late-warning-container">
     <!-- Main Warning Button -->
@@ -436,7 +449,7 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="script.js?v=2.0.7"></script>
+  <script src="script.js?v=2.0.8"></script>
 </body>
 
 </html>

@@ -20,6 +20,7 @@
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
     list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
     cal: '<rect x="3" y="4.5" width="18" height="17" rx="2.5"/><path d="M3 10h18M8 2.5v4M16 2.5v4"/>',
+    commentOff: '<path d="M21 11.5a8.4 8.4 0 0 1-12 7.6L3 21l1.9-5.7A8.4 8.4 0 1 1 21 11.5z"/><path d="m9.5 9 5 5M14.5 9l-5 5"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
     check: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
@@ -577,14 +578,17 @@
     { key: "posts", label: "Paylaşımlar", icon: "list" },
     { key: "calendar", label: "Takvim", icon: "cal" },
     { key: "accounts", label: "Hesaplar", icon: "users" },
+    { key: "comments", label: "Yorum Kapatma", icon: "commentOff" },
   ];
 
   function renderNav() {
     const today = ist().date;
     const todayCount = postsOn(today).filter((p) => !isCancelled(p)).length;
+    const commentCount = commentOffAccounts().length;
     const items = VIEWS.map((v) => {
       let count = "";
       if (v.key === "posts" && todayCount) count = `<span class="count" title="Bugün">${todayCount}</span>`;
+      if (v.key === "comments" && commentCount) count = `<span class="count" title="Bugün yorumu kapatılacak hesap">${commentCount}</span>`;
       if (v.key === "overview" && S.late.length) count = `<span class="count" style="background:var(--danger);color:#fff">${S.late.length}</span>`;
       return `<button class="nav-item${S.view === v.key ? " active" : ""}" data-view="${v.key}">${svg(v.icon)}${v.label}${count}</button>`;
     });
@@ -619,6 +623,7 @@
       case "posts": return renderPosts();
       case "calendar": return renderCalendar();
       case "accounts": return renderAccounts();
+      case "comments": return renderComments();
     }
   }
 
@@ -941,6 +946,46 @@
         <span style="flex:1"></span>
       </div>
       <div class="acc-groups">${groups || emptyState("Hesap bulunamadı", "Aramayı değiştir.", false)}</div>`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Yorum Kapatma: bugün Facebook / LinkedIn / X'te paylaşımı yapılan hesaplar
+  // (eski arayüzdeki getCommentOffAccounts ile aynı kurallar)
+  // ---------------------------------------------------------------------------
+  function commentOffAccounts() {
+    const map = new Map(); // hesap adı -> [{ p, platforms }]
+    postsOn(ist().date).forEach((p) => {
+      if (isCancelled(p) || p.contentType === "story") return; // Story'lerde yorum yok
+      if (!isFirstPlanDay(p)) return; // Günlük planlarda sadece 1. gün
+      // Paylaşım "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır
+      const keys = p.status === "yapıldı" ? p.selectedAccounts : p.selectedAccounts.filter((k) => p.completedAccounts.includes(k));
+      const byName = new Map();
+      keys.forEach((k) => {
+        const { name, platform } = splitKey(k);
+        if (!COMMENT_OFF_PLATFORMS.includes(platform)) return;
+        if (!byName.has(name)) byName.set(name, []);
+        byName.get(name).push(platform);
+      });
+      byName.forEach((pls, name) => {
+        if (!map.has(name)) map.set(name, []);
+        map.get(name).push({ p, platforms: COMMENT_OFF_PLATFORMS.filter((pl) => pls.includes(pl)) });
+      });
+    });
+    return Array.from(map, ([name, items]) => ({ name, items })).sort((a, b) => a.name.localeCompare(b.name, "tr"));
+  }
+
+  function renderComments() {
+    const el = $("#view-comments");
+    if (!S.loaded) { el.innerHTML = `<div class="stack" style="margin-top:16px">${'<div class="skeleton"></div>'.repeat(4)}</div>`; return; }
+    const list = commentOffAccounts();
+    el.innerHTML = `
+      <div class="card co-card">
+        <div class="card-head"><h2>${esc(dayLabel(ist().date))}</h2><span class="muted">${list.length} hesap</span></div>
+        <p class="muted card-empty">Bugün Facebook, LinkedIn ve X'te paylaşım yapılan hesaplar. Yorumlarını kapatmayı unutmayın.</p>
+        ${list.length ? list.map((a) => `<div class="co-row"><b class="co-name">${esc(a.name)}</b><div class="co-posts">${a.items.map(({ p, platforms }) => `
+          <button type="button" class="co-post" data-open="${esc(p.id)}"><span class="plats">${platforms.map(platIcon).join("")}</span><span class="co-title">${esc(p.scheduledTime || "")} · ${esc(p.title || "Başlıksız")}</span></button>`).join("")}</div></div>`).join("")
+        : emptyState("Şu an kapatılacak yorum yok", "Paylaşımlar “Yapıldı” olunca hesaplar burada görünür.", false)}
+      </div>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -1769,6 +1814,7 @@
       <div class="modal-head"><h3>Menü</h3><button class="btn btn-ghost btn-icon btn-sm" data-close-modal>${svg("close")}</button></div>
       <div class="menu-list">
         <button class="nav-item" data-view="accounts">${svg("users")}Hesaplar</button>
+        <button class="nav-item" data-view="comments">${svg("commentOff")}Yorum Kapatma${commentOffAccounts().length ? `<span class="count">${commentOffAccounts().length}</span>` : ""}</button>
         <button class="nav-item" data-action="holding">${svg("check")}Holding Kontrol Listesi</button>
         <hr/>
         <label class="nav-item">${svg("bell")}Geciken uyarısı<span class="switch"><input type="checkbox" id="lateToggleM" ${lateEnabled() ? "checked" : ""}/><i></i></span></label>
@@ -2050,7 +2096,7 @@
     setView(S.view, { keepHash: true });
     poll();
     schedulePoll();
-    setInterval(() => { computeLate(); if (S.view === "overview") renderOverview(); }, 30000);
+    setInterval(() => { computeLate(); if (S.view === "overview" || S.view === "comments") renderView(); }, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPosts(); poll(); } });
   }
 
