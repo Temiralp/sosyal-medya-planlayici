@@ -494,7 +494,8 @@
     const m = PLATFORMS[pl] || { s: (pl || "?").slice(0, 2), c: "p-other" };
     return `<span class="plat ${m.c}" title="${esc(pl)}">${esc(m.s)}</span>`;
   }
-  function systemNoteHtml(keys) {
+  function systemNoteHtml(keys, type) {
+    if (type === "story") return ""; // Story'lerde yorum yok
     const used = new Set(Array.from(keys).map((k) => splitKey(k).platform));
     const pls = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl));
     if (!pls.length) return "";
@@ -1131,7 +1132,7 @@
           <div class="textbox small">${p.storyLinkTitle ? `<b>${esc(p.storyLinkTitle)}</b><br/>` : ""}${p.storyLink ? `<a href="${esc(p.storyLink)}" target="_blank" rel="noopener">${esc(p.storyLink)}</a>` : ""}
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.storyLink ? `<button class="btn btn-sm" data-copy="storyLink">Linki kopyala</button>` : ""}${p.storyLinkTitle ? `<button class="btn btn-sm" data-copy="storyLinkTitle">Başlığı kopyala</button>` : ""}</div></div></div>` : ""}
         ${p.notes ? `<div class="section"><div class="section-title">Not</div><div class="textbox small note"><button class="btn btn-sm copy-btn" data-copy="notes">${svg("copy", 'width="14" height="14"')} Kopyala</button>${esc(p.notes)}</div></div>` : ""}
-        ${systemNoteHtml(p.selectedAccounts)}
+        ${systemNoteHtml(p.selectedAccounts, p.contentType)}
         <div class="section">
           <div class="section-title">Hesaplar ${bulkTag(p)}<span class="r">${done}/${total} tamamlandı</span></div>
           <div class="progress" style="max-width:none;height:7px"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div>
@@ -1447,6 +1448,7 @@
   function applyType() {
     $("#contentField").hidden = C.type === "story";
     $("#storyFields").hidden = C.type === "post";
+    updateSelSummary();
   }
 
   function applyPlan() {
@@ -1557,7 +1559,7 @@
     const el = $("#selSummary");
     if (el) { el.textContent = n ? `${accs} hesap · ${n} platform` : "Hesap seçilmedi"; el.classList.toggle("zero", !n); }
     const sn = $("#sysNote");
-    if (sn) { sn.innerHTML = systemNoteHtml(C.selected); sn.hidden = !sn.innerHTML; }
+    if (sn) { sn.innerHTML = systemNoteHtml(C.selected, C.type); sn.hidden = !sn.innerHTML; }
   }
 
   function pickerClick(e) {

@@ -190,6 +190,53 @@ function getAccountsByGroup(groupKey) {
 
 let selectedAccounts = [];
 
+// Bu platformlardan biri seçiliyse paylaşımda otomatik "Sistem Notu" gösterilir (yeni arayüzle aynı).
+// Veritabanına yazılmaz, paylaşım notuna karışmaz; seçili hesaplardan hesaplanır.
+const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn", "Twitter"];
+
+function systemNoteHtml(keys, contentType) {
+  if (contentType === "story") return ""; // Story'lerde yorum yok
+  const used = new Set(
+    (keys || []).map((key) => String(key).slice(String(key).lastIndexOf("-") + 1))
+  );
+  const names = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl)).map((pl) =>
+    pl === "Twitter" ? "X (Twitter)" : pl
+  );
+  if (!names.length) return "";
+  const text =
+    names.length > 1
+      ? `${names.slice(0, -1).join(", ")} ve ${names[names.length - 1]}`
+      : names[0];
+  return `<div class="system-note">
+    <span class="system-note-title">🔔 Sistem Notu</span>
+    <strong>Yorumlar kapatılacak, unutmayınız!</strong>
+    <div>${text} paylaşımında yorumları kapatın.</div>
+  </div>`;
+}
+
+// Düzenleme formunda hesap seçimi değiştikçe sistem notunu tazele
+function updateEditSystemNote(postId) {
+  const box = document.getElementById(`edit-system-note-${postId}`);
+  const form = box && box.closest("form");
+  if (!form) return;
+  box.innerHTML = systemNoteHtml(
+    Array.from(
+      form.querySelectorAll('input[name="selectedAccounts"]:checked')
+    ).map((cb) => cb.value),
+    form.querySelector('input[name="contentType"]:checked')?.value
+  );
+}
+
+// Yeni paylaşım formundaki sistem notunu tazele
+function updateSystemNote() {
+  const box = document.getElementById("systemNote");
+  if (!box) return;
+  box.innerHTML = systemNoteHtml(
+    selectedAccounts,
+    document.querySelector('#postForm input[name="contentType"]:checked')?.value
+  );
+}
+
 // Sayfalama değişkenleri
 let currentPage = 1;
 const postsPerPage = 10;
@@ -980,6 +1027,7 @@ function handleContentTypeChange(event) {
     storyLinkTitle.required = false;
   }
 
+  updateSystemNote();
   console.log(`İçerik türü değişti: ${contentType}`);
 }
 
@@ -1165,6 +1213,7 @@ function updateSelectedCount() {
   if (countElement) {
     countElement.textContent = `${selectedAccounts.length} hesap seçili`;
   }
+  updateSystemNote();
 }
 
 // Tümü seç
@@ -2433,6 +2482,8 @@ function createModernPostCard(post) {
       : ""
     }
 
+        ${systemNoteHtml(post.selectedAccounts, post.contentType)}
+
         <div class="post-card-grid">
           <div class="post-card-grid-item">
             <span class="post-content-label">📅 Tarih</span>
@@ -2914,12 +2965,13 @@ function createEditForm(post) {
         <!-- Account Selection -->
         <div class="edit-form-group">
           <label class="edit-form-label">👥 Hesap Seçimi</label>
-          <div class="edit-accounts-section">
+          <div class="edit-accounts-section" onchange="updateEditSystemNote(${post.id})">
             <div class="edit-accounts-grid">
               ${createEditAccountGroups(post.selectedAccounts || [])}
             </div>
           </div>
         </div>
+        <div id="edit-system-note-${post.id}">${systemNoteHtml(post.selectedAccounts, post.contentType)}</div>
 
         <!-- Actions -->
         <div class="edit-actions">
@@ -3288,6 +3340,7 @@ function removeExistingFileFromEdit(postId, index) {
 
 // Content type toggle (edit mode)
 function toggleEditContentType(postId) {
+  updateEditSystemNote(postId);
   const form = document.getElementById(`edit-form-data-${postId}`);
   const contentType = form.querySelector(
     'input[name="contentType"]:checked'

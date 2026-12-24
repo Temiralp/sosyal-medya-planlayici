@@ -217,6 +217,26 @@ h3 {
   box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.1);
 }
 
+/* Otomatik sistem notu (yorumları kapatma hatırlatması) */
+.system-note {
+  margin: 12px 0;
+  padding: 10px 14px;
+  background: rgba(52, 152, 219, 0.12);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.system-note-title {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 /* Notes Section */
 .notes-section {
   margin-bottom: 12px;
