@@ -85,7 +85,7 @@
 
   // Bu platformlardan biri seçiliyse paylaşımda otomatik "Sistem notu" gösterilir.
   // Veritabanına yazılmaz, ekip notuna karışmaz; seçili hesaplardan hesaplanır.
-  const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn", "Twitter"];
+  const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn"]; // X yok: yorumları otomatik kapanıyor
 
   const HOLDING_QUESTIONS = {
     post: [
@@ -500,7 +500,7 @@
     const used = new Set(Array.from(keys).map((k) => splitKey(k).platform));
     const pls = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl));
     if (!pls.length) return "";
-    const names = pls.map((pl) => (pl === "Twitter" ? "X (Twitter)" : pl));
+    const names = pls;
     const text = names.length > 1 ? names.slice(0, -1).join(", ") + " ve " + names[names.length - 1] : names[0];
     return `<div class="section"><div class="section-title">Sistem notu</div>
       <div class="sys-note"><span class="sys-plats">${pls.map(platIcon).join("")}</span><span><b>Yorumlar kapatılacak, unutmayınız!</b><br/>${esc(text)} paylaşımında yorumları kapatın.</span></div></div>`;
@@ -949,16 +949,19 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Yorum Kapatma: bugün Facebook / LinkedIn / X'te paylaşımı yapılan hesaplar
+  // Yorum Kapatma: bugün Facebook / LinkedIn'de paylaşımı yapılan hesaplar
   // (eski arayüzdeki getCommentOffAccounts ile aynı kurallar)
   // ---------------------------------------------------------------------------
   function commentOffAccounts() {
     const map = new Map(); // hesap adı -> [{ p, platforms }]
-    postsOn(ist().date).forEach((p) => {
+    const now = ist();
+    postsOn(now.date).forEach((p) => {
       if (isCancelled(p) || p.contentType === "story") return; // Story'lerde yorum yok
       if (!isFirstPlanDay(p)) return; // Günlük planlarda sadece 1. gün
-      // Paylaşım "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır
-      const keys = p.status === "yapıldı" ? p.selectedAccounts : p.selectedAccounts.filter((k) => p.completedAccounts.includes(k));
+      // "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır.
+      // Toplu paylaşımlar (20'den fazla hesap) saati gelince ya da "Yapılıyor" olunca, "Yapıldı" beklenmeden tüm hesaplarıyla girer.
+      const bulkStarted = isBulk(p) && (p.status === "yapılıyor" || (p.status === "planlandı" && (p.scheduledTime || "") <= now.time));
+      const keys = p.status === "yapıldı" || bulkStarted ? p.selectedAccounts : p.selectedAccounts.filter((k) => p.completedAccounts.includes(k));
       const byName = new Map();
       keys.forEach((k) => {
         const { name, platform } = splitKey(k);
@@ -981,7 +984,7 @@
     el.innerHTML = `
       <div class="card co-card">
         <div class="card-head"><h2>${esc(dayLabel(ist().date))}</h2><span class="muted">${list.length} hesap</span></div>
-        <p class="muted card-empty">Bugün Facebook, LinkedIn ve X'te paylaşım yapılan hesaplar. Yorumlarını kapatmayı unutmayın.</p>
+        <p class="muted card-empty">Bugün Facebook ve LinkedIn'de paylaşım yapılan hesaplar. Yorumlarını kapatmayı unutmayın.</p>
         ${list.length ? list.map((a) => `<div class="co-row"><b class="co-name">${esc(a.name)}</b><div class="co-posts">${a.items.map(({ p, platforms }) => `
           <button type="button" class="co-post" data-open="${esc(p.id)}"><span class="plats">${platforms.map(platIcon).join("")}</span><span class="co-title">${esc(p.scheduledTime || "")} · ${esc(p.title || "Başlıksız")}</span></button>`).join("")}</div></div>`).join("")
         : emptyState("Şu an kapatılacak yorum yok", "Paylaşımlar “Yapıldı” olunca hesaplar burada görünür.", false)}

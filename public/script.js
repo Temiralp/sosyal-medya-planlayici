@@ -192,16 +192,14 @@ let selectedAccounts = [];
 
 // Bu platformlardan biri seçiliyse paylaşımda otomatik "Sistem Notu" gösterilir (yeni arayüzle aynı).
 // Veritabanına yazılmaz, paylaşım notuna karışmaz; seçili hesaplardan hesaplanır.
-const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn", "Twitter"];
+const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn"]; // X yok: yorumları otomatik kapanıyor
 
 function systemNoteHtml(keys, contentType) {
   if (contentType === "story") return ""; // Story'lerde yorum yok
   const used = new Set(
     (keys || []).map((key) => String(key).slice(String(key).lastIndexOf("-") + 1))
   );
-  const names = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl)).map((pl) =>
-    pl === "Twitter" ? "X (Twitter)" : pl
-  );
+  const names = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl));
   if (!names.length) return "";
   const text =
     names.length > 1
@@ -4678,10 +4676,10 @@ function initializeHoldingChecklist() {
 }
 
 // ============================================================================
-// YORUM KAPATMA: bugün Facebook / LinkedIn / X'te paylaşımı yapılan hesaplar
+// YORUM KAPATMA: bugün Facebook / LinkedIn'de paylaşımı yapılan hesaplar
 // (yeni arayüzdeki commentOffAccounts ile aynı kurallar)
 // ============================================================================
-function getCommentOffAccounts(posts, today) {
+function getCommentOffAccounts(posts, today, time) {
   // Planın 1. günü = en erken tarihi
   const batchFirst = {};
   posts.forEach((p) => {
@@ -4699,8 +4697,11 @@ function getCommentOffAccounts(posts, today) {
     .forEach((post) => {
       const selected = post.selectedAccounts || [];
       const completed = post.completedAccounts || [];
-      // Paylaşım "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır
-      const keys = post.status === "yapıldı" ? selected : selected.filter((k) => completed.includes(k));
+      // "Yapıldı" ise tüm hesapları, değilse sadece tek tek işaretlenen hesapları alınır.
+      // Toplu paylaşımlar (20'den fazla hesap) saati gelince ya da "Yapılıyor" olunca, "Yapıldı" beklenmeden tüm hesaplarıyla girer.
+      const bulkStarted = selected.length > 20 &&
+        (post.status === "yapılıyor" || (post.status === "planlandı" && (post.scheduledTime || "") <= time));
+      const keys = post.status === "yapıldı" || bulkStarted ? selected : selected.filter((k) => completed.includes(k));
       const byName = new Map();
       keys.forEach((key) => {
         const i = key.lastIndexOf("-");
@@ -4725,13 +4726,15 @@ async function renderCommentOffList() {
     const response = await fetch("/api/posts");
     if (!response.ok) throw new Error("HTTP " + response.status);
     const posts = (await response.json()).map(normalizePostAccounts);
-    const today = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Istanbul" }).slice(0, 10);
-    const list = getCommentOffAccounts(posts, today);
-    const intro = `<p class="comment-off-intro">Bugün (${today.split("-").reverse().join(".")}) Facebook, LinkedIn ve X'te paylaşım yapılan <strong>${list.length} hesap</strong>. Yorumlarını kapatmayı unutmayın.</p>`;
+    const now = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Istanbul" });
+    const today = now.slice(0, 10);
+    const time = now.slice(11, 16);
+    const list = getCommentOffAccounts(posts, today, time);
+    const intro = `<p class="comment-off-intro">Bugün (${today.split("-").reverse().join(".")}) Facebook ve LinkedIn'de paylaşım yapılan <strong>${list.length} hesap</strong>. Yorumlarını kapatmayı unutmayın.</p>`;
     box.innerHTML = list.length
       ? intro + list.map((a) => `<div class="comment-off-row"><strong>${escapeHtml(a.name)}</strong>${a.items
           .map(({ post, platforms: pls }) => `<button type="button" class="comment-off-post" data-comment-post="${post.id}">
-            ${pls.map((pl) => `<span class="comment-off-plat">${pl === "Twitter" ? "X" : pl}</span>`).join("")}
+            ${pls.map((pl) => `<span class="comment-off-plat">${pl}</span>`).join("")}
             <span>${escapeHtml(post.scheduledTime || "")} · ${escapeHtml(post.title || "Başlıksız")}</span></button>`)
           .join("")}</div>`).join("")
       : `<p class="comment-off-intro">Şu an kapatılacak yorum yok. Paylaşımlar "Yapıldı" olunca hesaplar burada görünür.</p>`;
