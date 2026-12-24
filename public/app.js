@@ -82,6 +82,10 @@
   const AI_NOTE =
     "\n⠀\n⠀\n⠀\nBu içerikte yapay zekâ teknolojilerinden faydalanılmıştır. Ürünlerin orijinalliğine tamamen sadık kalınmıştır.";
 
+  // Bu platformlardan biri seçiliyse paylaşımda otomatik "Sistem notu" gösterilir.
+  // Veritabanına yazılmaz, ekip notuna karışmaz; seçili hesaplardan hesaplanır.
+  const COMMENT_OFF_PLATFORMS = ["Facebook", "LinkedIn", "Twitter"];
+
   const HOLDING_QUESTIONS = {
     post: [
       "ORTAK PAYLAŞIM MI?",
@@ -143,6 +147,7 @@
     byId: new Map(),
     byDay: new Map(), // "YYYY-MM-DD" -> [post] (saate göre sıralı)
     batchFirst: new Map(), // planBatchId -> ilk tarih
+    batchCount: new Map(), // planBatchId -> gün sayısı
     cfg: null,
     view: "overview",
     f: { range: "today", date: "", type: "all", status: "all", mode: "all", q: "" },
@@ -249,15 +254,16 @@
     return (p.scheduledTime || "") < now.time;
   }
 
-  // Planlı (günlük/seri) paylaşımda bu kayıt planın 1. günü mü?
-  // planSequence varsa ona bakılır; yoksa planın en erken tarihi 1. gün sayılır.
+  // Planlı (günlük / seçili günler) paylaşımda bu kayıt planın 1. günü mü?
+  // 1. gün = planın en erken tarihi. (Sıra numarasına bakılmaz: "Seçili günler"de
+  // tarihler karışık sırayla eklenince 1 numara her zaman ilk gün olmuyordu.)
   function isFirstPlanDay(p) {
     if (!p.planBatchId) return true;
-    const seq = parseInt(p.planSequence, 10);
-    if (!isNaN(seq)) return seq <= 1;
     const first = S.batchFirst.get(p.planBatchId) || p.scheduledDate || "";
     return (p.scheduledDate || "") <= first;
   }
+  // Birden fazla günü olan bir plana mı ait? (Her gün ya da Seçili günler fark etmez)
+  const isMultiDayPlan = (p) => !!p.planBatchId && (S.batchCount.get(p.planBatchId) || 0) > 1;
 
   function fileIsImage(f) {
     return /^image\//.test(f.mimetype || "") || /\.(jpe?g|png|gif|webp|avif|heic)$/i.test(f.fileName || "");
@@ -296,8 +302,18 @@
   // ---------------------------------------------------------------------------
   // API
   // ---------------------------------------------------------------------------
+  // Yazma istekleri (durum, tamamlandı, kaydet...) sürerken ya da yeni bittiyse,
+  // o sırada yola çıkmış eski bir liste yanıtı ekrandaki değişikliği geri almasın diye sayaç tutulur.
+  let pendingWrites = 0, writeSeq = 0;
   async function api(url, opts) {
-    const r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
+    const isWrite = !!(opts && opts.method && opts.method !== "GET");
+    if (isWrite) { pendingWrites++; writeSeq++; }
+    let r;
+    try {
+      r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
+    } finally {
+      if (isWrite) { pendingWrites--; writeSeq++; }
+    }
     if (r.status === 401) {
       location.href = "/login.html";
       throw new Error("Oturum süresi doldu");
@@ -315,6 +331,36 @@
 
   let lastPostsSig = "";
   let loading = null, queued = null;
+  const POSTS_CACHE_KEY = "postsCache_v1";
+  function applyPostsText(text) {
+    const data = JSON.parse(text);
+    if (!Array.isArray(data)) throw new Error("Beklenmeyen yanıt");
+    lastPostsSig = text;
+    S.posts = data.map(normalizePost);
+    reindex();
+    S.loaded = true;
+    computeLate();
+    renderView();
+    renderNav();
+    if (S.drawer && S.drawer.kind === "detail") renderDetail(true);
+  }
+  // Son listeyi telefonda sakla: bir sonraki açılışta beklemeden hemen gösterilir, arkada tazelenir
+  let cacheTimer = null;
+  function savePostsCache(text) {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      try {
+        if (text.length < 2000000) localStorage.setItem(POSTS_CACHE_KEY, text);
+        else localStorage.removeItem(POSTS_CACHE_KEY);
+      } catch (_) { try { localStorage.removeItem(POSTS_CACHE_KEY); } catch (__) {} }
+    }, 1500);
+  }
+  function showCachedPosts() {
+    try {
+      const text = localStorage.getItem(POSTS_CACHE_KEY);
+      if (text) applyPostsText(text);
+    } catch (_) {}
+  }
   async function loadPosts(skipIfUnchanged) {
     // Aynı anda gelen yenileme isteklerini birleştir; süren istek varsa bittikten sonra bir kez daha çek
     if (loading) {
@@ -323,22 +369,17 @@
     }
     loading = (async () => {
       try {
+        const seq = writeSeq;
         const r = await fetch("/api/posts", { credentials: "same-origin", cache: "no-cache" });
         if (r.status === 401) { location.href = "/login.html"; return; }
         if (!r.ok) throw new Error(`Sunucu hatası (${r.status})`);
         // Ham metni karşılaştır: veri değişmediyse JSON çözme ve ekranı yeniden çizme yapılmaz
         const text = await r.text();
+        // Bu liste yoldayken bir değişiklik kaydedildiyse yanıt eski olabilir: uygulama, birazdan tekrar çek
+        if (S.loaded && (pendingWrites > 0 || seq !== writeSeq)) { reloadPosts(); return; }
         if (skipIfUnchanged === true && S.loaded && text === lastPostsSig) return;
-        const data = JSON.parse(text);
-        if (!Array.isArray(data)) throw new Error("Beklenmeyen yanıt");
-        lastPostsSig = text;
-        S.posts = data.map(normalizePost);
-        reindex();
-        S.loaded = true;
-        computeLate();
-        renderView();
-        renderNav();
-        if (S.drawer && S.drawer.kind === "detail") renderDetail(true);
+        applyPostsText(text);
+        savePostsCache(text);
       } catch (e) {
         console.error(e);
         toast("Paylaşımlar yüklenemedi: " + e.message, "error");
@@ -352,20 +393,33 @@
 
   // Tek geçişte tüm indeksleri kur (gün, seri, id). Ekranlar bu indeksleri kullanır.
   function reindex() {
-    const byId = new Map(), byDay = new Map(), batchFirst = new Map();
+    const byId = new Map(), byDay = new Map(), batchFirst = new Map(), batchCount = new Map();
     for (const p of S.posts) {
       byId.set(String(p.id), p);
       const d = p.scheduledDate || "";
       let arr = byDay.get(d);
       if (!arr) byDay.set(d, (arr = []));
       arr.push(p);
+      if (p.planBatchId) batchCount.set(p.planBatchId, (batchCount.get(p.planBatchId) || 0) + 1);
       if (p.planBatchId && d) {
         const f = batchFirst.get(p.planBatchId);
         if (!f || d < f) batchFirst.set(p.planBatchId, d);
       }
     }
     byDay.forEach((arr) => arr.sort((a, b) => (a.scheduledTime || "").localeCompare(b.scheduledTime || "")));
-    S.byId = byId; S.byDay = byDay; S.batchFirst = batchFirst;
+    // Plan içindeki gün sırası tarihe göre (Seçili günler karışık sırayla eklenmiş olabilir)
+    const members = new Map(), batchRank = new Map();
+    for (const p of S.posts) {
+      if (!p.planBatchId) continue;
+      let arr = members.get(p.planBatchId);
+      if (!arr) members.set(p.planBatchId, (arr = []));
+      arr.push(p);
+    }
+    members.forEach((arr) => {
+      arr.sort((a, b) => ((a.scheduledDate || "") + (a.scheduledTime || "")).localeCompare((b.scheduledDate || "") + (b.scheduledTime || "")));
+      arr.forEach((p, i) => batchRank.set(String(p.id), i + 1));
+    });
+    S.byId = byId; S.byDay = byDay; S.batchFirst = batchFirst; S.batchCount = batchCount; S.batchRank = batchRank;
   }
   const postsOn = (d) => S.byDay.get(d) || [];
 
@@ -440,6 +494,15 @@
     const m = PLATFORMS[pl] || { s: (pl || "?").slice(0, 2), c: "p-other" };
     return `<span class="plat ${m.c}" title="${esc(pl)}">${esc(m.s)}</span>`;
   }
+  function systemNoteHtml(keys) {
+    const used = new Set(Array.from(keys).map((k) => splitKey(k).platform));
+    const pls = COMMENT_OFF_PLATFORMS.filter((pl) => used.has(pl));
+    if (!pls.length) return "";
+    const names = pls.map((pl) => (pl === "Twitter" ? "X (Twitter)" : pl));
+    const text = names.length > 1 ? names.slice(0, -1).join(", ") + " ve " + names[names.length - 1] : names[0];
+    return `<div class="section"><div class="section-title">Sistem notu</div>
+      <div class="sys-note"><span class="sys-plats">${pls.map(platIcon).join("")}</span><span><b>Yorumlar kapatılacak, unutmayınız!</b><br/>${esc(text)} paylaşımında yorumları kapatın.</span></div></div>`;
+  }
   function typeTag(p) {
     const t = p.contentType || "post";
     return `<span class="tag t-${esc(t)}">${esc(TYPES[t] || t)}</span>`;
@@ -447,7 +510,9 @@
   function planTag(p) {
     if (!p.planBatchId) return "";
     const lbl = modeOf(p) === "daily" ? "Her gün" : "Seri";
-    const seq = p.planSequence && p.planTotal ? ` ${p.planSequence}/${p.planTotal}` : "";
+    const n = S.batchCount.get(p.planBatchId) || 0;
+    const rank = S.batchRank && S.batchRank.get(String(p.id));
+    const seq = n > 1 && rank ? ` ${rank}/${n}` : p.planSequence && p.planTotal ? ` ${p.planSequence}/${p.planTotal}` : "";
     return `<span class="tag t-plan" title="Planlı seri">${lbl}${seq}</span>`;
   }
   // 20'den fazla hesap seçili paylaşımlar "Toplu paylaşım" olarak işaretlenir
@@ -679,9 +744,9 @@
       }
       if (f.type !== "all" && (p.contentType || "post") !== f.type) continue;
       if (f.mode !== "all") {
-        const daily = modeOf(p) === "daily";
-        // "Sadece günlük": yalnızca günlük planlar.
-        // "Günlükleri gizle": günlük planın sadece 2. gün ve sonrası gizlenir, 1. günü görünmeye devam eder.
+        const daily = isMultiDayPlan(p) || modeOf(p) === "daily";
+        // "Sadece günlük": yalnızca çok günlü planlar.
+        // "Günlükleri gizle": planların sadece 1. günü görünür, 2. gün ve sonrası gizlenir.
         if (f.mode === "daily" ? !daily : daily && !isFirstPlanDay(p)) continue;
       }
       if (q && !p._hay.includes(q)) continue;
@@ -1066,6 +1131,7 @@
           <div class="textbox small">${p.storyLinkTitle ? `<b>${esc(p.storyLinkTitle)}</b><br/>` : ""}${p.storyLink ? `<a href="${esc(p.storyLink)}" target="_blank" rel="noopener">${esc(p.storyLink)}</a>` : ""}
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${p.storyLink ? `<button class="btn btn-sm" data-copy="storyLink">Linki kopyala</button>` : ""}${p.storyLinkTitle ? `<button class="btn btn-sm" data-copy="storyLinkTitle">Başlığı kopyala</button>` : ""}</div></div></div>` : ""}
         ${p.notes ? `<div class="section"><div class="section-title">Not</div><div class="textbox small note"><button class="btn btn-sm copy-btn" data-copy="notes">${svg("copy", 'width="14" height="14"')} Kopyala</button>${esc(p.notes)}</div></div>` : ""}
+        ${systemNoteHtml(p.selectedAccounts)}
         <div class="section">
           <div class="section-title">Hesaplar ${bulkTag(p)}<span class="r">${done}/${total} tamamlandı</span></div>
           <div class="progress" style="max-width:none;height:7px"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div>
@@ -1171,13 +1237,27 @@
     if (!ok) return;
     let done = 0, failed = 0;
     toast(`${list.length} paylaşım siliniyor…`, "info", 1500);
-    for (const x of list) {
-      try {
-        const r = await api(`/api/posts/${encodeURIComponent(x.id)}`, { method: "DELETE" });
-        if (r && r.success) done++; else failed++;
-      } catch (_) { failed++; }
+    const batchId = p.planBatchId;
+    let bulkOk = false;
+    try {
+      // Tek istekte sil: sunucu kendi güncel verisinde bu plana ait tüm günleri bulur
+      const r = await api("/api/posts-bulk-delete", jsonOpts("POST", { planBatchId: batchId, ids: list.map((x) => x.id) }));
+      if (r && r.success) { done = r.deleted || list.length; bulkOk = true; }
+    } catch (_) {}
+    if (!bulkOk) {
+      // Sunucu henüz yeniden başlatılmadıysa eski yöntem: tek tek sil
+      for (const x of list) {
+        try {
+          const r = await api(`/api/posts/${encodeURIComponent(x.id)}`, { method: "DELETE" });
+          if (r && r.success) done++; else failed++;
+        } catch (_) { failed++; }
+      }
     }
+    // Ekrandan hemen kaldır, sonra sunucudan tazele
+    S.posts = S.posts.filter((x) => x.planBatchId !== batchId);
+    reindex(); computeLate();
     closeDrawer();
+    renderView(); renderNav();
     await loadPosts();
     if (failed) toast(`${done} paylaşım silindi, ${failed} tanesi silinemedi`, "error", 5000);
     else toast(`Planın ${done} günü de silindi`, "success", 3000);
@@ -1280,6 +1360,7 @@
           <div class="section-title">Hesaplar <span class="r sel-summary" id="selSummary"></span></div>
           <div class="picker" id="picker"></div>
         </div>
+        <div id="sysNote"></div>
 
         <div class="section">
           <div class="section-title">Dosyalar <span class="r" id="fileSummary"></span></div>
@@ -1475,6 +1556,8 @@
     const accs = uniq(Array.from(C.selected).map((k) => splitKey(k).name)).length;
     const el = $("#selSummary");
     if (el) { el.textContent = n ? `${accs} hesap · ${n} platform` : "Hesap seçilmedi"; el.classList.toggle("zero", !n); }
+    const sn = $("#sysNote");
+    if (sn) { sn.innerHTML = systemNoteHtml(C.selected); sn.hidden = !sn.innerHTML; }
   }
 
   function pickerClick(e) {
@@ -1946,24 +2029,34 @@
     renderNav();
     setView(S.view, { keepHash: true });
 
+    // Hızlı açılış: hesap listesi yerleşik, paylaşımlar ve kullanıcı bilgisi aynı anda istenir;
+    // telefonda saklı son liste varsa sunucu yanıtı beklenmeden hemen gösterilir.
+    await loadAccounts();
     const meP = api("/api/me").catch(() => null);
-    const accP = loadAccounts();
+    const postsP = loadPosts(true);
+    initSocket();
+    if (!S.loaded) showCachedPosts();
     const me = await meP;
     if (me && me.success) {
       S.me = me.username;
       S.isKut = me.username === "kut";
       $("#userName").textContent = me.username;
       $("#userAvatar").textContent = (me.username || "?").slice(0, 2);
+      if (S.loaded) renderView();
     }
-    await accP;
-    await loadPosts();
+    await postsP;
     setView(S.view, { keepHash: true });
-    initSocket();
     poll();
     schedulePoll();
     setInterval(() => { computeLate(); if (S.view === "overview") renderOverview(); }, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPosts(); poll(); } });
   }
+
+  // Çıkışta telefonda saklanan listeyi sil
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('a[href="/logout"]');
+    if (a) { try { localStorage.removeItem(POSTS_CACHE_KEY); } catch (_) {} }
+  }, true);
 
   init();
 })();

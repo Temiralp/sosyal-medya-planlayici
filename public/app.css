@@ -518,6 +518,8 @@ img { max-width: 100%; display: block; }
 .textbox { position: relative; background: var(--surface-2); border-radius: 13px; padding: 12px 14px; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; }
 .textbox.small { font-size: 13.5px; }
 .textbox.note { background: var(--warn-soft); }
+.sys-note { display: flex; align-items: flex-start; gap: 10px; background: var(--info-soft); border-left: 4px solid var(--info); border-radius: 13px; padding: 12px 14px; font-size: 13.5px; }
+.sys-plats { display: inline-flex; gap: 4px; flex: none; }
 .copy-btn { position: sticky; float: right; top: 0; margin: -4px -6px 4px 8px; }
 
 .files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

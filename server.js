@@ -246,7 +246,23 @@ const readPosts = () => {
 };
 
 // Filtresiz /api/posts yanıtı için hazır JSON (dosya değişene kadar tekrar sıralanıp çevrilmez)
-let postsResponseCache = { sig: null, body: null, etag: null };
+let postsResponseCache = { sig: null, body: null, etag: null, gz: null };
+const zlib = require("zlib");
+// Yanıtı gönder: tarayıcı destekliyorsa sıkıştırılmış (gzip) halini yolla (mobilde ilk açılış çok daha hızlı)
+const sendPostsBody = (req, res) => {
+  const c = postsResponseCache;
+  res.set("ETag", c.etag);
+  res.set("Cache-Control", "no-cache");
+  res.set("Vary", "Accept-Encoding");
+  if (req.headers["if-none-match"] === c.etag) return res.status(304).end();
+  res.type("application/json");
+  if (c.body.length > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
+    if (!c.gz) c.gz = zlib.gzipSync(c.body, { level: 6 });
+    res.set("Content-Encoding", "gzip");
+    return res.send(c.gz);
+  }
+  return res.send(c.body);
+};
 
 // Veri yazma fonksiyonu
 // Bir dosyanın başka paylaşımlar tarafından kullanılıp kullanılmadığını kontrol et
@@ -300,7 +316,7 @@ const writePosts = (posts) => {
     } catch (_) {
       postsCache = { sig: null, text: null };
     }
-    postsResponseCache = { sig: null, body: null, etag: null };
+    postsResponseCache = { sig: null, body: null, etag: null, gz: null };
 
     // Güncelleme zamanını güncelle
     lastDataUpdate = Date.now();
@@ -561,13 +577,7 @@ app.get("/api/posts", (req, res) => {
     if (!search && !filter && !contentType && !status && !plannerMode) {
       const text = readPostsText();
       const sig = postsCache.sig;
-      if (text !== null && sig && postsResponseCache.sig === sig) {
-        res.set("ETag", postsResponseCache.etag);
-        res.set("Cache-Control", "no-cache");
-        if (req.headers["if-none-match"] === postsResponseCache.etag) return res.status(304).end();
-        res.type("application/json");
-        return res.send(postsResponseCache.body);
-      }
+      if (text !== null && sig && postsResponseCache.sig === sig) return sendPostsBody(req, res);
     }
 
     let posts = readPosts();
@@ -635,12 +645,8 @@ app.get("/api/posts", (req, res) => {
     if (!search && !filter && !contentType && !status && !plannerMode && postsCache.sig) {
       const body = JSON.stringify(sortedPosts);
       const etag = '"p' + require("crypto").createHash("sha1").update(body).digest("base64").slice(0, 27) + '"';
-      postsResponseCache = { sig: postsCache.sig, body, etag };
-      res.set("ETag", etag);
-      res.set("Cache-Control", "no-cache");
-      if (req.headers["if-none-match"] === etag) return res.status(304).end();
-      res.type("application/json");
-      return res.send(body);
+      postsResponseCache = { sig: postsCache.sig, body, etag, gz: null };
+      return sendPostsBody(req, res);
     }
 
     res.json(sortedPosts);
@@ -664,17 +670,19 @@ app.put("/api/posts/reorder", (req, res) => {
     let posts = readPosts();
 
     // Postları yeni sıraya göre sırala
-    const orderedPosts = postIds
-      .map((id) => posts.find((p) => p.id == id))
-      .filter(Boolean); // Eşleşmeyen ID'leri (null) kaldır
-
-    // Eğer sıralama sonrası post sayısı değiştiyse (eski/silinmiş id'ler varsa),
-    // sıralanmamış olanları sona ekle
-    if (orderedPosts.length !== posts.length) {
-      const remainingPosts = posts.filter(
-        (p) => !postIds.includes(p.id) // toString() kaldırıldı
-      );
-      orderedPosts.push(...remainingPosts);
+    // Sayı/metin farkı olmadan karşılaştır ve aynı paylaşımı iki kez ekleme
+    // (önceden "1" ile 1 eşleşmeyince tüm paylaşımlar çift kopyalanabiliyordu)
+    const used = new Set();
+    const orderedPosts = [];
+    for (const id of postIds) {
+      const key = String(id);
+      if (used.has(key)) continue;
+      const found = posts.find((p) => String(p.id) === key);
+      if (found) { orderedPosts.push(found); used.add(key); }
+    }
+    // Listede olmayanları (yeni eklenmiş vb.) sona ekle
+    for (const p of posts) {
+      if (!used.has(String(p.id))) orderedPosts.push(p);
     }
 
     // Manuel sıralama yapıldığını belirtmek için bir özel işaret ekle
@@ -1016,8 +1024,8 @@ app.put(
         planGeneratedAt,
       } = req.body;
 
-      const posts = readPosts();
-      const postIndex = posts.findIndex((post) => post.id == id);
+      let posts = readPosts();
+      let postIndex = posts.findIndex((post) => post.id == id);
 
       if (postIndex === -1) {
         return res.status(404).json({
@@ -1173,9 +1181,17 @@ app.put(
         console.log(`Toplam dosya sayısı: ${updatedFiles.length}`);
       }
 
+      // Görseller işlenirken (await) başka bir değişiklik gelmiş olabilir (ör. biri "Yapıldı" yaptı).
+      // Eski kopyanın üstüne yazıp o değişikliği silmemek için en güncel veriyi tekrar okuyoruz.
+      posts = readPosts();
+      postIndex = posts.findIndex((post) => post.id == id);
+      if (postIndex === -1) {
+        return res.status(404).json({ success: false, message: "Post bulunamadı" });
+      }
+
       // Post'u güncelle
       const updatedPost = {
-        ...existingPost,
+        ...posts[postIndex],
         contentType: contentType || existingPost.contentType,
         title: cleanTitle,
         content: cleanContent,
@@ -1342,6 +1358,48 @@ app.put("/api/posts/:id/complete", (req, res) => {
 });
 
 // Post sil
+// Birden çok paylaşımı tek seferde sil (ör. günlük planın "Tüm günlerden sil"i).
+// planBatchId verilirse sunucudaki GÜNCEL veride o plana ait tüm günler silinir;
+// ids verilirse o id'lere sahip tüm kayıtlar silinir. Dosya tek sefer yazılır.
+app.post("/api/posts-bulk-delete", (req, res) => {
+  try {
+    const { planBatchId, ids } = req.body || {};
+    const idSet = new Set(Array.isArray(ids) ? ids.map(String) : []);
+    if (!planBatchId && !idSet.size) {
+      return res.status(400).json({ success: false, message: "Silinecek paylaşım belirtilmedi" });
+    }
+    const posts = readPosts();
+    const match = (p) => (planBatchId && p.planBatchId === planBatchId) || idSet.has(String(p.id));
+    const removed = posts.filter(match);
+    if (!removed.length) {
+      return res.status(404).json({ success: false, message: "Post bulunamadı" });
+    }
+    const kept = posts.filter((p) => !match(p));
+
+    // Kalan paylaşımların kullanmadığı dosyaları diskten sil
+    const fileNames = new Set();
+    for (const post of removed) {
+      if (post.files && Array.isArray(post.files)) post.files.forEach((f) => f && f.fileName && fileNames.add(f.fileName));
+      if (post.fileName) fileNames.add(post.fileName);
+    }
+    for (const fileName of fileNames) {
+      if (!isFileUsedByOtherPosts(kept, fileName) && fs.existsSync(`uploads/${fileName}`)) {
+        try { fs.unlinkSync(`uploads/${fileName}`); } catch (_) {}
+      }
+    }
+
+    if (writePosts(kept)) {
+      notifyPostUpdate();
+      res.json({ success: true, deleted: removed.length, ids: removed.map((p) => p.id), lastUpdate: lastDataUpdate });
+    } else {
+      res.status(500).json({ success: false, message: "Veri silinemedi" });
+    }
+  } catch (error) {
+    console.error("Toplu silme hatası:", error);
+    res.status(500).json({ success: false, message: "Sunucu hatası" });
+  }
+});
+
 app.delete("/api/posts/:id", (req, res) => {
   try {
     const { id } = req.params;
